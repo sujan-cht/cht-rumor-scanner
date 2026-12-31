@@ -1,0 +1,39 @@
+name: Scheduled CHT Feed & Rumor Scan
+
+on:
+  schedule:
+    # Runs every 6 hours (adjust as needed)
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  scan-feeds:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Trigger remote API scan (when configured) or run local dry scan
+        env:
+          SCAN_ENDPOINT_URL: ${{ secrets.SCAN_ENDPOINT_URL }}
+          SCAN_CRON_SECRET: ${{ secrets.SCAN_CRON_SECRET }}
+        run: |
+          if [ -n "$SCAN_ENDPOINT_URL" ] && [ -n "$SCAN_CRON_SECRET" ]; then
+            echo "Triggering scheduled scan against configured endpoint..."
+            curl --fail-with-body -sS -X POST "$SCAN_ENDPOINT_URL" \
+              -H "Authorization: Bearer $SCAN_CRON_SECRET" \
+              -H "Content-Type: application/json" \
+              -d '{"persist": true}'
+          else
+            echo "SCAN_ENDPOINT_URL not configured — running standalone CLI dry-run snapshot."
+            npm run scan:feeds -- --dry-run
+          fi
