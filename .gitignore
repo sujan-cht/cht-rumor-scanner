@@ -23,6 +23,7 @@
 /data/*.sqlite*
 /data/uploads/*
 !/data/uploads/.gitkeep
+/data/cpanel-*.json
 /public/uploads/*
 !/public/uploads/.gitkeep
 

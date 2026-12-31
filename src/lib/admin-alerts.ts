@@ -7,7 +7,9 @@
  */
 
 import crypto from "node:crypto";
-import { getAdminDb } from "./firebase-admin";
+import fs from "node:fs";
+import path from "node:path";
+import { getAdminDb, hasAdminCredentials } from "./firebase-admin";
 import type { AlertLevel, DisorderType } from "./hate-disinfo-detector";
 import { stripHtmlToText } from "./sanitize";
 import { validatePublicUrl } from "./ssrf";
@@ -230,10 +232,11 @@ export async function createAndDispatchAlert(
   const contentHash = crypto.createHash("sha256").update(hashSeed).digest("hex").slice(0, 32);
   const alertId = input.forceNew ? `test-${crypto.randomUUID().slice(0, 12)}` : `alert-${contentHash}`;
 
-  const db = getAdminDb();
-  const docRef = db.collection("admin_alerts").doc(alertId);
+  const useFirestore = hasAdminCredentials();
+  const db = useFirestore ? getAdminDb() : null;
+  const docRef = db ? db.collection("admin_alerts").doc(alertId) : null;
 
-  if (!input.forceNew) {
+  if (!input.forceNew && docRef) {
     const existing = await docRef.get();
     if (existing.exists) {
       return {
@@ -267,12 +270,12 @@ export async function createAndDispatchAlert(
   emailOk = emRes.ok;
   if (emRes.error) errors.push(emRes.error);
 
-  const deliveredChannels = ["firestore"];
+  const deliveredChannels = [useFirestore ? "firestore" : "local_inbox"];
   if (telegramOk) deliveredChannels.push("telegram");
   if (webhookOk) deliveredChannels.push("webhook");
   if (emailOk) deliveredChannels.push("email");
 
-  await docRef.set({
+  const record = {
     id: alertId,
     contentHash,
     sourceType: input.sourceType,
@@ -298,13 +301,30 @@ export async function createAndDispatchAlert(
     reviewNote: null,
     createdAt: now,
     updatedAt: now,
-  });
+  };
+
+  if (docRef) {
+    await docRef.set(record);
+  } else {
+    try {
+      const dataDir = path.join(process.cwd(), "data");
+      fs.mkdirSync(dataDir, { recursive: true });
+      const file = path.join(dataDir, "cpanel-alerts.json");
+      const current = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as Array<Record<string, unknown>>) : [];
+      if (input.forceNew || !current.some((x) => x.id === alertId)) {
+        current.unshift(record);
+        fs.writeFileSync(file, JSON.stringify(current.slice(0, 300), null, 2), "utf8");
+      }
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : "Local alert write failed");
+    }
+  }
 
   return {
     alertId,
     deduplicated: false,
     delivered: {
-      firestore: true,
+      firestore: Boolean(docRef),
       telegram: telegramOk,
       webhook: webhookOk,
       email: emailOk,

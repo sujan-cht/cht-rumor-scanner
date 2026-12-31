@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { XMLParser } from "fast-xml-parser";
 import { createAndDispatchAlert } from "./admin-alerts";
-import { getAdminDb } from "./firebase-admin";
+import { getAdminDb, hasAdminCredentials } from "./firebase-admin";
 import { listFeedSources, listRiskKeywords } from "./firestore-data";
 import { analyzeClaimContent, type AlertLevel, type DisorderType } from "./hate-disinfo-detector";
 import { safeFetchText } from "./ssrf";
@@ -226,7 +226,8 @@ export async function runFeedScan(options: {
     ];
   }
 
-  const db = getAdminDb();
+  const canPersist = Boolean(persist && hasAdminCredentials());
+  const db = canPersist ? getAdminDb() : null;
   const sourceReports: FeedScanSourceReport[] = [];
   const allParsed: ParsedFeedItem[] = [];
 
@@ -257,7 +258,7 @@ export async function runFeedScan(options: {
         itemCount: parsed.length,
       });
 
-      if (persist && source.id !== "custom-adhoc") {
+      if (db && source.id !== "custom-adhoc") {
         await db.collection("feed_sources").doc(source.id).set(
           { lastScannedAt: scannedAt, lastStatus: `ok (${parsed.length})`, lastError: null },
           { merge: true }
@@ -276,7 +277,7 @@ export async function runFeedScan(options: {
         itemCount: 0,
         error: message,
       });
-      if (persist && source.id !== "custom-adhoc") {
+      if (db && source.id !== "custom-adhoc") {
         await db.collection("feed_sources").doc(source.id).set(
           { lastScannedAt: scannedAt, lastStatus: "error", lastError: message.slice(0, 300) },
           { merge: true }
@@ -358,7 +359,7 @@ export async function runFeedScan(options: {
 
   let persistedNewCount = 0;
   let autoAlertsCreated = 0;
-  if (persist) {
+  if (db) {
     for (const hit of evaluated) {
       if (hit.feedSourceId === "custom-adhoc") continue;
       const docRef = db.collection("feed_hits").doc(hit.urlHash);

@@ -8,6 +8,21 @@ const globalForAdmin = globalThis as unknown as {
   __chtFirebaseAdminDb?: FirebaseFirestore.Firestore;
 };
 
+/**
+ * Returns true when Google Cloud Application Default Credentials are likely present
+ * (Cloud Run metadata server, explicit service account path, or Firebase runtime).
+ * Prevents slow metadata-server timeouts on non-GCP hosts such as cPanel.
+ */
+export function hasAdminCredentials(): boolean {
+  return Boolean(
+    process.env.K_SERVICE ||
+      process.env.GOOGLE_APPLICATION_CREDENTIALS ||
+      process.env.GOOGLE_CLOUD_PROJECT ||
+      process.env.FIREBASE_CONFIG ||
+      process.env.GCLOUD_PROJECT
+  );
+}
+
 export function getAdminApp(): App {
   if (!globalForAdmin.__chtFirebaseAdminApp) {
     if (getApps().length > 0) {

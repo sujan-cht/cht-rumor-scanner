@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { NextResponse } from "next/server";
 import { createAndDispatchAlert } from "@/lib/admin-alerts";
 import { hashIpForPrivacy, requireEditorialSession } from "@/lib/auth";
-import { getAdminDb } from "@/lib/firebase-admin";
+import { getAdminDb, hasAdminCredentials } from "@/lib/firebase-admin";
 import { listTriageSubmissions } from "@/lib/firestore-data";
 import { analyzeClaimContent } from "@/lib/hate-disinfo-detector";
 import { checkRateLimit, getClientIpFromHeaders } from "@/lib/rate-limit";
@@ -126,7 +128,7 @@ export async function POST(request: Request) {
     sourceType === "pwa_share" ||
     sourceType === "analyzer_report";
 
-  await getAdminDb().collection("triage_submissions").doc(id).set({
+  const triageRecord = {
     id,
     trackingCode,
     sourceType,
@@ -153,7 +155,20 @@ export async function POST(request: Request) {
     autoAlerted: shouldAutoAlert,
     createdAt: now,
     updatedAt: now,
-  });
+  };
+
+  if (hasAdminCredentials()) {
+    await getAdminDb().collection("triage_submissions").doc(id).set(triageRecord);
+  } else {
+    const dataDir = path.join(process.cwd(), "data");
+    fs.mkdirSync(dataDir, { recursive: true });
+    const file = path.join(dataDir, "cpanel-triage.json");
+    const current = fs.existsSync(file)
+      ? (JSON.parse(fs.readFileSync(file, "utf8")) as Array<Record<string, unknown>>)
+      : [];
+    current.unshift(triageRecord);
+    fs.writeFileSync(file, JSON.stringify(current.slice(0, 500), null, 2), "utf8");
+  }
 
   if (shouldAutoAlert) {
     const alertSourceMap = {
