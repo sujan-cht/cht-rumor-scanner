@@ -8,24 +8,25 @@ Inspired by the editorial discipline and transparent verification workflow of [R
 
 ## Core Architecture
 
-- **Framework:** Next.js 16 (App Router, TypeScript), React 19, Tailwind CSS v4.
-- **Database:** SQLite (`better-sqlite3` + Drizzle ORM) for zero-config local execution. Schema (`src/db/schema.ts`) uses portable types (`TEXT`, ISO-8601 timestamps, integer booleans) for clean migration to PostgreSQL.
+- **Framework:** Next.js 16 (App Router, TypeScript), React 19, Tailwind CSS v4, custom production server (`server.js`).
+- **Database:** **Cloud Firestore (Enterprise Edition)** accessed strictly server-side via `firebase-admin` (`src/lib/firestore-data.ts`). Client-side Firestore writes are disabled across all collections (`firestore.rules`).
+- **Authentication:** **Firebase Auth (Google Sign-In)** with server-side ID token verification (`firebase-admin/auth` `verifyIdToken()`), requiring a verified email matching the bootstrapped editorial administrator (`src/lib/auth.ts`).
 - **Typography & i18n:** `Noto Sans Bengali` & `Hind Siliguri` for Bangla, `Inter` for English; instant `বাংলা / EN` switch synced across cookies and SSR.
 - **Security:**
-  - Strict Zod v4 request validation & `sanitize-html` metadata stripping.
+  - Strict Zod v4 request validation & `sanitize-html` metadata stripping (double-entity decode safe).
   - DNS-verified **SSRF protection** (`src/lib/ssrf.ts`) blocking private/loopback/link-local/IPv6/numeric-obfuscated hosts, validating redirects per hop, enforcing timeouts and streaming byte limits.
-  - **Opaque session tokens** hashed with SHA-256 in SQLite, `HttpOnly` + `SameSite=Lax` cookies, CSRF header validation, `bcryptjs` password hashing, and in-memory rate limiting.
-  - Private tip-line screenshot storage (`data/uploads/`) outside the public webroot — accessible only to authenticated editors.
-  - Valid `Schema.org/ClaimReview` JSON-LD embedded on every fact-check entry and downloadable per entry or in archive bundles.
+  - Strict **Firestore Security Rules** (`firestore.rules`): all writes disabled from client SDKs; operational, child, and private tip-line/audit collections restricted to verified admin reads; published fact-checks/fact-files readable only when `status == 'published'`.
+  - Valid `Schema.org/ClaimReview` JSON-LD embedded on every published fact-check entry and downloadable per entry or in archive bundles.
+  - Unpublished drafts hidden from public SSR pages and GET API endpoints.
   - Light/dark theme honoring `prefers-color-scheme` and `color-scheme` override with FOUC prevention.
 
 ---
 
-## Working Out of the Box (Zero API Keys) vs. Optional API Keys
+## Working Out of the Box (Zero Extra API Keys) vs. Optional API Keys
 
-| Feature | Requires API Key? | Notes |
+| Feature | Requires Extra API Key? | Notes |
 |---|---|---|
-| Editorial Home, Fact-Checks, Living Fact Files (`/fact-files/[slug]`), i-Unit, DIY Guide, Transparency Policies, Archive, Tip-Line (`/submit`) | **No** | Zero-config SQLite + seeded `[DEMO TEMPLATE]` records |
+| Editorial Home, Fact-Checks, Living Fact Files (`/fact-files/[slug]`), i-Unit, DIY Guide, Transparency Policies, Archive, Tip-Line (`/submit`) | **No** | Powered by Cloud Firestore + seeded `[DEMO TEMPLATE]` records |
 | **Scanner Lab — Tab A:** Live RSS / Atom & GDELT Doc 2.0 Feed Monitor, Unicode BN/EN narrative clustering & spike detection, Risk-Signal Lexicon | **No** | Queries real Google News RSS, Rumor Scanner, Fact-Watch, Dismislab, GDELT Doc 2.0, and custom URLs |
 | **Scanner Lab — Tab B:** EXIF/XMP/IPTC/C2PA Inspector (`exifr`), Error Level Analysis (ELA), Photocard Wipe Slider, `SHA-256` + `dHash` Archive Hash Matcher, Victim-Safety Blur & Redaction Studio | **No** | 100% client-side in browser — sensitive images are **never** uploaded |
 | **Scanner Lab — Tab C:** Video Keyframe Extractor (`<video>` + `<canvas>`), ZIP export (`jszip`), YouTube thumbnail inspector, `dHash` check, Reverse Search Hub | **No** | 100% client-side |
@@ -46,31 +47,19 @@ npm install
 ```bash
 cp .env.example .env.local
 ```
-All core features and Scanner Lab Tabs A–D work without filling in any API keys.
+Core features and Scanner Lab Tabs A–D run without extra API keys. Local SSR reads require Google Application Default Credentials (`gcloud auth application-default login` or `GOOGLE_APPLICATION_CREDENTIALS`) with access to the configured Firestore database (`firebase-applet-config.json`).
 
-### 3. Initialize & seed database
+### 3. Seed default RSS watchlist & risk lexicon
 ```bash
 npm run db:seed
 ```
-- Creates SQLite tables automatically (`data/cht-rumor-scanner.db`).
-- Seeds **clearly labeled `[DEMO TEMPLATE]`** records (zero defamatory claims or fabricated quotes attributed to real people).
-- Computes **real `SHA-256` and 64-bit perceptual `dHash`** digests for the editorial images in `public/images/` — try uploading `public/images/cht-hills-editorial.jpg` in **Scanner Lab → Tab B** to see an exact archive hash match.
-- Creates a bootstrap admin user (reads `SEED_ADMIN_EMAIL`/`SEED_ADMIN_PASSWORD` from env, or prints a random one-time password once to stdout).
+Seeds default CHT/Bangladesh RSS & GDELT feeds and risk-signal keywords using `merge: true` (preserving existing editorial records).
 
-### 4. Create / reset an admin account anytime
-```bash
-npm run db:create-admin
-```
-Or non-interactively:
-```bash
-ADMIN_EMAIL=editor@example.org ADMIN_PASSWORD='use-a-strong-passphrase' npm run db:create-admin
-```
-
-### 5. Run the development server
+### 4. Run the development server
 ```bash
 npm run dev
 ```
-Open `http://localhost:3000`.
+Open `http://localhost:3000`. Sign in to `/admin` using the authorized Google account.
 
 ---
 
@@ -81,7 +70,7 @@ Run a manual CLI scan anytime:
 # Dry run (prints live source status, clusters, and flagged items)
 npm run scan:feeds -- --dry-run
 
-# Persist new hits to SQLite
+# Persist new hits to Firestore
 npm run scan:feeds
 ```
 A scheduled GitHub Actions workflow is included at `.github/workflows/feed-scan.yml` (runs every 6 hours). Set repository secrets `SCAN_ENDPOINT_URL` (e.g., `https://your-domain/api/scan/feeds`) and `SCAN_CRON_SECRET` to persist hits automatically into your live deployment.
@@ -95,15 +84,14 @@ npm run typecheck   # TypeScript strict check (tsc --noEmit)
 npm run lint        # ESLint
 npm test            # Vitest unit tests (BN/EN clustering, dHash, SSRF, ClaimReview, sanitization)
 npm run build       # Production Next.js build
+npm start           # Production custom server (server.js, respects $PORT)
 ```
 
 ---
 
-## Deployment Options
+## Deployment
 
-- **Node.js / VPS (Recommended for SQLite):** Build with `npm run build` and run `npm start` behind HTTPS (Caddy/Nginx), mounting persistent storage for `data/`.
-- **Docker:** Use a multi-stage Node 22 Alpine/Bookworm image mounting `/app/data` as a volume for SQLite + `UPLOAD_DIR`.
-- **PostgreSQL / Serverless (Vercel):** Swap `drizzle-orm/sqlite-core` column definitions in `src/db/schema.ts` for `drizzle-orm/pg-core`, point `DATABASE_URL` to Neon/Supabase/Postgres, and move `UPLOAD_DIR` to S3/R2 object storage.
+Deployed on **Google Cloud Run** (`nodejs24`, `asia-southeast1`) backed by **Cloud Firestore Enterprise** and **Firebase Authentication (Google Sign-In)**. Deploy Firestore security rules via `gcloud alpha firebase security-rules release` and deploy source via `gcloud alpha run deploy` (`--no-build --base-image=nodejs24 --run-upload`).
 
 ---
 

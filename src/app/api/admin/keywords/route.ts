@@ -1,21 +1,20 @@
 import crypto from "node:crypto";
-import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { db, schema } from "@/db";
 import { requireEditorialSession, writeAuditLog } from "@/lib/auth";
+import { getAdminDb } from "@/lib/firebase-admin";
+import { listRiskKeywords } from "@/lib/firestore-data";
 import { normalizeText } from "@/lib/text-similarity";
 import { riskKeywordCreateSchema } from "@/lib/validation";
 
-export async function GET() {
-  const auth = await requireEditorialSession();
+export async function GET(request: Request) {
+  const auth = await requireEditorialSession(request);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
-
-  const items = await db.select().from(schema.riskKeywords).orderBy(schema.riskKeywords.category, schema.riskKeywords.term);
+  const items = await listRiskKeywords(false);
   return NextResponse.json({ items });
 }
 
 export async function POST(request: Request) {
-  const auth = await requireEditorialSession(request, ["admin", "editor"]);
+  const auth = await requireEditorialSession(request);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   let body: unknown;
@@ -31,7 +30,7 @@ export async function POST(request: Request) {
   }
 
   const id = crypto.randomUUID();
-  await db.insert(schema.riskKeywords).values({
+  await getAdminDb().collection("risk_keywords").doc(id).set({
     id,
     term: parsed.data.term,
     normalizedTerm: normalizeText(parsed.data.term),
@@ -56,14 +55,14 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const auth = await requireEditorialSession(request, ["admin", "editor"]);
+  const auth = await requireEditorialSession(request);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   const { searchParams } = new URL(request.url);
   const id = searchParams.get("id");
   if (!id) return NextResponse.json({ error: "Missing id." }, { status: 400 });
 
-  await db.delete(schema.riskKeywords).where(eq(schema.riskKeywords.id, id));
+  await getAdminDb().collection("risk_keywords").doc(id).delete();
   await writeAuditLog({
     userId: auth.user.id,
     userEmail: auth.user.email,

@@ -1,32 +1,20 @@
-import { eq, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { db, schema } from "@/db";
+import {
+  listEvidenceItems,
+  listFactChecks,
+  listFactFiles,
+  listFeedHits,
+  listTriageSubmissions,
+} from "@/lib/firestore-data";
 
 export async function GET() {
-  const published = await db
-    .select({
-      verdict: schema.factChecks.verdict,
-      district: schema.factChecks.district,
-      mediaType: schema.factChecks.mediaType,
-      platformsJson: schema.factChecks.platformsJson,
-      firstPublishedAt: schema.factChecks.firstPublishedAt,
-    })
-    .from(schema.factChecks)
-    .where(eq(schema.factChecks.status, "published"));
-
-  const [{ factFileCount }] = await db
-    .select({ factFileCount: sql<number>`count(*)` })
-    .from(schema.factFiles);
-  const [{ evidenceCount }] = await db
-    .select({ evidenceCount: sql<number>`count(*)` })
-    .from(schema.evidenceItems);
-  const [{ triageCount }] = await db
-    .select({ triageCount: sql<number>`count(*)` })
-    .from(schema.triageSubmissions)
-    .where(eq(schema.triageSubmissions.status, "new"));
-  const [{ feedHitCount }] = await db
-    .select({ feedHitCount: sql<number>`count(*)` })
-    .from(schema.feedHits);
+  const [published, factFiles, evidence, triage, hits] = await Promise.all([
+    listFactChecks({ includeDrafts: false }),
+    listFactFiles(true),
+    listEvidenceItems(),
+    listTriageSubmissions("new"),
+    listFeedHits(500),
+  ]);
 
   const byVerdict: Record<string, number> = {};
   const byDistrict: Record<string, number> = {};
@@ -39,21 +27,19 @@ export async function GET() {
     byMediaType[row.mediaType] = (byMediaType[row.mediaType] ?? 0) + 1;
     try {
       const plats = JSON.parse(row.platformsJson || "[]") as string[];
-      for (const p of plats) {
-        byPlatform[p] = (byPlatform[p] ?? 0) + 1;
-      }
+      for (const p of plats) byPlatform[p] = (byPlatform[p] ?? 0) + 1;
     } catch {
-      // ignore invalid json
+      // ignore
     }
   }
 
   return NextResponse.json({
     totals: {
       factChecks: published.length,
-      factFiles: Number(factFileCount ?? 0),
-      evidenceItems: Number(evidenceCount ?? 0),
-      pendingTriage: Number(triageCount ?? 0),
-      feedHits: Number(feedHitCount ?? 0),
+      factFiles: factFiles.length,
+      evidenceItems: evidence.length,
+      pendingTriage: triage.length,
+      feedHits: hits.length,
     },
     byVerdict,
     byDistrict,

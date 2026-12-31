@@ -1,0 +1,11 @@
+{
+  "apiKey": "AIzaSyBiS_LFXUC0TD3NRaFZNIXb-60YL35HIso",
+  "appId": "1:999821995184:web:f9ccc122210bb3613b1f75",
+  "authDomain": "neon-accord-wskhn.firebaseapp.com",
+  "messagingSenderId": "999821995184",
+  "projectId": "neon-accord-wskhn",
+  "projectNumber": "999821995184",
+  "storageBucket": "neon-accord-wskhn.firebasestorage.app",
+  "version": "2",
+  "firestoreDatabaseId": "cht-rumor-scanner-db"
+}

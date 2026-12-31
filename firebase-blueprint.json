@@ -1,0 +1,179 @@
+{
+  "entities": {
+    "FactCheck": {
+      "title": "Fact Check Entry",
+      "description": "Published or draft bilingual Rumor Scanner–style fact-check record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "slug": { "type": "string", "maxLength": 120, "pattern": "^[a-z0-9-]+$" },
+        "titleBn": { "type": "string", "maxLength": 300 },
+        "titleEn": { "type": "string", "maxLength": 300 },
+        "summaryBn": { "type": "string", "maxLength": 1000 },
+        "summaryEn": { "type": "string", "maxLength": 1000 },
+        "verdict": { "type": "string", "maxLength": 40 },
+        "district": { "type": "string", "maxLength": 40 },
+        "mediaType": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "maxLength": 30 },
+        "firstPublishedAt": { "type": "string", "maxLength": 40 },
+        "lastUpdatedAt": { "type": "string", "maxLength": 40 },
+        "isFeatured": { "type": "boolean" },
+        "isTrending": { "type": "boolean" },
+        "isDemoTemplate": { "type": "boolean" }
+      },
+      "required": ["id", "slug", "titleBn", "titleEn", "verdict", "district", "status"]
+    },
+    "FactFile": {
+      "title": "Living Fact File",
+      "description": "Rolling multi-entry dossier tracking evolving incidents.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "slug": { "type": "string", "maxLength": 120, "pattern": "^[a-z0-9-]+$" },
+        "titleBn": { "type": "string", "maxLength": 300 },
+        "titleEn": { "type": "string", "maxLength": 300 },
+        "district": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "maxLength": 30 },
+        "lastUpdatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "slug", "titleBn", "titleEn", "status"]
+    },
+    "FactFileItem": {
+      "title": "Fact File Entry",
+      "description": "Numbered claim verification item belonging to a Living Fact File.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "factFileId": { "type": "string", "maxLength": 100 },
+        "entryNumber": { "type": "string", "maxLength": 10 },
+        "miniVerdict": { "type": "string", "maxLength": 40 },
+        "titleBn": { "type": "string", "maxLength": 300 },
+        "titleEn": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["id", "factFileId", "entryNumber", "miniVerdict"]
+    },
+    "EvidenceItem": {
+      "title": "Archived Evidence Metadata",
+      "description": "Cryptographic SHA-256 and perceptual dHash record for recycled-media matching.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "factCheckId": { "type": "string", "maxLength": 100 },
+        "sha256": { "type": "string", "maxLength": 64 },
+        "phash": { "type": "string", "maxLength": 16 },
+        "isRedacted": { "type": "boolean" },
+        "capturedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "sha256", "capturedAt"]
+    },
+    "Correction": {
+      "title": "Correction Log Entry",
+      "description": "Transparent timestamped post-publication correction record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "correctionType": { "type": "string", "maxLength": 40 },
+        "noteBn": { "type": "string", "maxLength": 1500 },
+        "noteEn": { "type": "string", "maxLength": 1500 },
+        "editorName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "correctionType", "noteBn", "noteEn", "createdAt"]
+    },
+    "Investigation": {
+      "title": "i-Unit Investigation",
+      "description": "Long-form digital investigation or research note.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "slug": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 30 },
+        "titleBn": { "type": "string", "maxLength": 300 },
+        "titleEn": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["id", "slug", "category", "titleBn", "titleEn"]
+    },
+    "FeedSource": {
+      "title": "Monitored Feed Source",
+      "description": "Configured RSS, Atom, or GDELT Doc 2.0 watchlist feed.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "name": { "type": "string", "maxLength": 150 },
+        "feedType": { "type": "string", "maxLength": 20 },
+        "url": { "type": "string", "maxLength": 1000 },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "name", "feedType", "url", "isActive"]
+    },
+    "FeedHit": {
+      "title": "Monitored Feed Hit",
+      "description": "Deduplicated RSS or GDELT headline flagged for human review.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "feedSourceId": { "type": "string", "maxLength": 100 },
+        "title": { "type": "string", "maxLength": 320 },
+        "url": { "type": "string", "maxLength": 1000 },
+        "urlHash": { "type": "string", "maxLength": 64 },
+        "riskScore": { "type": "number" },
+        "status": { "type": "string", "maxLength": 30 }
+      },
+      "required": ["id", "feedSourceId", "title", "url", "urlHash"]
+    },
+    "RiskKeyword": {
+      "title": "Risk Signal Keyword",
+      "description": "Editable lexicon cue strictly marking headlines for human review.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "term": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 40 },
+        "severity": { "type": "string", "maxLength": 20 },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "term", "category", "severity", "isActive"]
+    },
+    "TriageSubmission": {
+      "title": "Triage Submission",
+      "description": "Private tip-line submission or promoted feed hit awaiting editorial review.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "trackingCode": { "type": "string", "maxLength": 30 },
+        "sourceType": { "type": "string", "maxLength": 30 },
+        "claimText": { "type": "string", "maxLength": 3000 },
+        "status": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "trackingCode", "sourceType", "claimText", "status", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "Editorial Audit Log",
+      "description": "Server-written immutable log of editorial actions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "userEmail": { "type": "string", "maxLength": 254 },
+        "action": { "type": "string", "maxLength": 80 },
+        "entityType": { "type": "string", "maxLength": 60 },
+        "entityId": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "userEmail", "action", "entityType", "entityId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/fact_checks/{docId}": { "schema": "FactCheck", "description": "Published/draft fact-check entries" },
+    "/fact_files/{docId}": { "schema": "FactFile", "description": "Living Fact Files dossiers" },
+    "/fact_file_items/{docId}": { "schema": "FactFileItem", "description": "Numbered entries in Fact Files" },
+    "/evidence_items/{docId}": { "schema": "EvidenceItem", "description": "Archived media hashes and metadata" },
+    "/corrections/{docId}": { "schema": "Correction", "description": "Public correction logs" },
+    "/investigations/{docId}": { "schema": "Investigation", "description": "i-Unit and research reports" },
+    "/feed_sources/{docId}": { "schema": "FeedSource", "description": "Configured RSS/GDELT feed sources" },
+    "/feed_hits/{docId}": { "schema": "FeedHit", "description": "Monitored feed hits" },
+    "/risk_keywords/{docId}": { "schema": "RiskKeyword", "description": "Editorial risk signal lexicon" },
+    "/triage_submissions/{docId}": { "schema": "TriageSubmission", "description": "Private tip-line submissions" },
+    "/audit_logs/{docId}": { "schema": "AuditLog", "description": "Immutable editorial audit logs" }
+  }
+}

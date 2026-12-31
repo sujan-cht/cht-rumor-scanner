@@ -1,21 +1,20 @@
 import crypto from "node:crypto";
-import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { db, schema } from "@/db";
 import { requireEditorialSession, writeAuditLog } from "@/lib/auth";
+import { getAdminDb } from "@/lib/firebase-admin";
+import { listFeedSources } from "@/lib/firestore-data";
 import { validatePublicUrl } from "@/lib/ssrf";
 import { feedSourceCreateSchema } from "@/lib/validation";
 
-export async function GET() {
-  const auth = await requireEditorialSession();
+export async function GET(request: Request) {
+  const auth = await requireEditorialSession(request);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
-
-  const sources = await db.select().from(schema.feedSources).orderBy(schema.feedSources.name);
-  return NextResponse.json({ items: sources });
+  const items = await listFeedSources(false);
+  return NextResponse.json({ items });
 }
 
 export async function POST(request: Request) {
-  const auth = await requireEditorialSession(request, ["admin", "editor"]);
+  const auth = await requireEditorialSession(request);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   let body: unknown;
@@ -36,7 +35,7 @@ export async function POST(request: Request) {
   }
 
   const id = crypto.randomUUID();
-  await db.insert(schema.feedSources).values({
+  await getAdminDb().collection("feed_sources").doc(id).set({
     id,
     name: parsed.data.name,
     feedType: parsed.data.feedType,
@@ -44,6 +43,9 @@ export async function POST(request: Request) {
     language: parsed.data.language,
     districtFocus: parsed.data.districtFocus,
     isActive: parsed.data.isActive,
+    lastScannedAt: null,
+    lastStatus: null,
+    lastError: null,
     createdAt: new Date().toISOString(),
   });
 
@@ -60,14 +62,14 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const auth = await requireEditorialSession(request, ["admin", "editor"]);
+  const auth = await requireEditorialSession(request);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   const { searchParams } = new URL(request.url);
   const id = searchParams.get("id");
   if (!id) return NextResponse.json({ error: "Missing id." }, { status: 400 });
 
-  await db.delete(schema.feedSources).where(eq(schema.feedSources.id, id));
+  await getAdminDb().collection("feed_sources").doc(id).delete();
   await writeAuditLog({
     userId: auth.user.id,
     userEmail: auth.user.email,

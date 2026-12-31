@@ -14,18 +14,19 @@ const securityHeaders = [
       "object-src 'none'",
       "frame-ancestors 'none'",
       "form-action 'self'",
-      "img-src 'self' data: blob: https://img.youtube.com https:",
+      "img-src 'self' data: blob: https://img.youtube.com https://lh3.googleusercontent.com https:",
       "media-src 'self' blob:",
       "font-src 'self' https://fonts.gstatic.com data:",
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-      "connect-src 'self' https://api.gdeltproject.org https://rdap.org https://rdap.verisign.com",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://*.firebaseapp.com",
+      "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
+      "connect-src 'self' https://api.gdeltproject.org https://rdap.org https://rdap.verisign.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.googleapis.com https://*.firebaseapp.com",
     ].join("; "),
   },
 ];
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["better-sqlite3", "sharp"],
+  serverExternalPackages: ["firebase-admin"],
   images: {
     unoptimized: true,
   },

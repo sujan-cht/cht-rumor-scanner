@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "neon-accord-wskhn",
+    "production": "neon-accord-wskhn"
+  }
+}

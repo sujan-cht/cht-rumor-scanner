@@ -1,12 +1,12 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { db, schema } from "@/db";
 import { requireEditorialSession, writeAuditLog } from "@/lib/auth";
+import { getAdminDb } from "@/lib/firebase-admin";
 import { stripHtmlToText } from "@/lib/sanitize";
 import { correctionCreateSchema } from "@/lib/validation";
 
 export async function POST(request: Request) {
-  const auth = await requireEditorialSession(request, ["admin", "editor"]);
+  const auth = await requireEditorialSession(request);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   let body: unknown;
@@ -26,7 +26,7 @@ export async function POST(request: Request) {
 
   const id = crypto.randomUUID();
   const d = parsed.data;
-  await db.insert(schema.corrections).values({
+  await getAdminDb().collection("corrections").doc(id).set({
     id,
     factCheckId: d.factCheckId || null,
     factFileId: d.factFileId || null,

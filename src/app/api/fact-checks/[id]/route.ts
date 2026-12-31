@@ -1,64 +1,44 @@
 import crypto from "node:crypto";
-import { desc, eq, or } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { db, schema } from "@/db";
-import { requireEditorialSession, writeAuditLog } from "@/lib/auth";
+import { requireEditorialSession, verifyEditorialRequest, writeAuditLog } from "@/lib/auth";
+import { getAdminDb } from "@/lib/firebase-admin";
+import {
+  getFactCheckByIdOrSlug,
+  listCorrections,
+  listEvidenceItems,
+} from "@/lib/firestore-data";
 import { stripHtmlToText } from "@/lib/sanitize";
 import { factCheckCreateSchema } from "@/lib/validation";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
-  const rows = await db
-    .select()
-    .from(schema.factChecks)
-    .where(or(eq(schema.factChecks.id, id), eq(schema.factChecks.slug, id)))
-    .limit(1);
-
-  if (!rows[0]) {
+  const item = await getFactCheckByIdOrSlug(id);
+  if (!item) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (item.status !== "published" && !(await verifyEditorialRequest(request))) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  const evidence = await db
-    .select()
-    .from(schema.evidenceItems)
-    .where(eq(schema.evidenceItems.factCheckId, rows[0].id));
+  const [evidence, corrections] = await Promise.all([
+    listEvidenceItems(item.id),
+    listCorrections(item.id),
+  ]);
 
-  const correctionLogs = await db
-    .select()
-    .from(schema.corrections)
-    .where(eq(schema.corrections.factCheckId, rows[0].id))
-    .orderBy(desc(schema.corrections.createdAt));
-
-  return NextResponse.json({
-    item: rows[0],
-    evidence,
-    corrections: correctionLogs,
-  });
+  return NextResponse.json({ item, evidence, corrections });
 }
 
 export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireEditorialSession(request, ["admin", "editor"]);
-  if (!auth.ok) {
-    return NextResponse.json({ error: auth.error }, { status: auth.status });
-  }
+  const auth = await requireEditorialSession(request);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   const { id } = await context.params;
-  const existingRows = await db
-    .select()
-    .from(schema.factChecks)
-    .where(or(eq(schema.factChecks.id, id), eq(schema.factChecks.slug, id)))
-    .limit(1);
-
-  if (!existingRows[0]) {
-    return NextResponse.json({ error: "Fact-check not found." }, { status: 404 });
-  }
-  const existing = existingRows[0];
+  const existing = await getFactCheckByIdOrSlug(id);
+  if (!existing) return NextResponse.json({ error: "Fact-check not found." }, { status: 404 });
 
   let body: unknown;
   try {
@@ -74,50 +54,43 @@ export async function PATCH(
 
   const d = parsed.data;
   const now = new Date().toISOString();
+  const patch: Record<string, unknown> = { lastUpdatedAt: now, updatedAt: now };
 
-  await db
-    .update(schema.factChecks)
-    .set({
-      ...(d.titleBn !== undefined ? { titleBn: stripHtmlToText(d.titleBn, 300) } : {}),
-      ...(d.titleEn !== undefined ? { titleEn: stripHtmlToText(d.titleEn, 300) } : {}),
-      ...(d.summaryBn !== undefined ? { summaryBn: stripHtmlToText(d.summaryBn, 1000) } : {}),
-      ...(d.summaryEn !== undefined ? { summaryEn: stripHtmlToText(d.summaryEn, 1000) } : {}),
-      ...(d.verdict !== undefined ? { verdict: d.verdict } : {}),
-      ...(d.district !== undefined ? { district: d.district } : {}),
-      ...(d.mediaType !== undefined ? { mediaType: d.mediaType } : {}),
-      ...(d.topicTags !== undefined ? { topicTagsJson: JSON.stringify(d.topicTags) } : {}),
-      ...(d.platforms !== undefined ? { platformsJson: JSON.stringify(d.platforms) } : {}),
-      ...(d.claimedTextBn !== undefined ? { claimedTextBn: stripHtmlToText(d.claimedTextBn, 4000) } : {}),
-      ...(d.claimedTextEn !== undefined ? { claimedTextEn: stripHtmlToText(d.claimedTextEn, 4000) } : {}),
-      ...(d.factEvidenceBn !== undefined ? { factEvidenceBn: stripHtmlToText(d.factEvidenceBn, 12000) } : {}),
-      ...(d.factEvidenceEn !== undefined ? { factEvidenceEn: stripHtmlToText(d.factEvidenceEn, 12000) } : {}),
-      ...(d.competingPerspectivesBn !== undefined
-        ? { competingPerspectivesBn: stripHtmlToText(d.competingPerspectivesBn, 6000) || null }
-        : {}),
-      ...(d.competingPerspectivesEn !== undefined
-        ? { competingPerspectivesEn: stripHtmlToText(d.competingPerspectivesEn, 6000) || null }
-        : {}),
-      ...(d.status !== undefined ? { status: d.status } : {}),
-      ...(d.isFeatured !== undefined ? { isFeatured: d.isFeatured } : {}),
-      ...(d.isTrending !== undefined ? { isTrending: d.isTrending } : {}),
-      lastUpdatedAt: now,
-      updatedAt: now,
-    })
-    .where(eq(schema.factChecks.id, existing.id));
+  if (d.titleBn !== undefined) patch.titleBn = stripHtmlToText(d.titleBn, 300);
+  if (d.titleEn !== undefined) patch.titleEn = stripHtmlToText(d.titleEn, 300);
+  if (d.summaryBn !== undefined) patch.summaryBn = stripHtmlToText(d.summaryBn, 1000);
+  if (d.summaryEn !== undefined) patch.summaryEn = stripHtmlToText(d.summaryEn, 1000);
+  if (d.verdict !== undefined) patch.verdict = d.verdict;
+  if (d.district !== undefined) patch.district = d.district;
+  if (d.mediaType !== undefined) patch.mediaType = d.mediaType;
+  if (d.topicTags !== undefined) patch.topicTagsJson = JSON.stringify(d.topicTags);
+  if (d.platforms !== undefined) patch.platformsJson = JSON.stringify(d.platforms);
+  if (d.claimedTextBn !== undefined) patch.claimedTextBn = stripHtmlToText(d.claimedTextBn, 4000);
+  if (d.claimedTextEn !== undefined) patch.claimedTextEn = stripHtmlToText(d.claimedTextEn, 4000);
+  if (d.factEvidenceBn !== undefined) patch.factEvidenceBn = stripHtmlToText(d.factEvidenceBn, 12000);
+  if (d.factEvidenceEn !== undefined) patch.factEvidenceEn = stripHtmlToText(d.factEvidenceEn, 12000);
+  if (d.competingPerspectivesBn !== undefined) {
+    patch.competingPerspectivesBn = stripHtmlToText(d.competingPerspectivesBn, 6000) || null;
+  }
+  if (d.competingPerspectivesEn !== undefined) {
+    patch.competingPerspectivesEn = stripHtmlToText(d.competingPerspectivesEn, 6000) || null;
+  }
+  if (d.status !== undefined) patch.status = d.status;
+  if (d.isFeatured !== undefined) patch.isFeatured = d.isFeatured;
+  if (d.isTrending !== undefined) patch.isTrending = d.isTrending;
+
+  const db = getAdminDb();
+  await db.collection("fact_checks").doc(existing.id).set(patch, { merge: true });
 
   if ((d.verdict && d.verdict !== existing.verdict) || d.correctionNoteBn || d.correctionNoteEn) {
-    await db.insert(schema.corrections).values({
-      id: crypto.randomUUID(),
+    const corrId = crypto.randomUUID();
+    await db.collection("corrections").doc(corrId).set({
+      id: corrId,
       factCheckId: existing.id,
+      factFileId: null,
       correctionType: d.verdict && d.verdict !== existing.verdict ? "verdict_change" : "update",
-      noteBn: stripHtmlToText(
-        d.correctionNoteBn || `রায় পরিবর্তন: ${existing.verdict} → ${d.verdict}`,
-        1500
-      ),
-      noteEn: stripHtmlToText(
-        d.correctionNoteEn || `Verdict updated: ${existing.verdict} → ${d.verdict}`,
-        1500
-      ),
+      noteBn: stripHtmlToText(d.correctionNoteBn || `রায় পরিবর্তন: ${existing.verdict} → ${d.verdict}`, 1500),
+      noteEn: stripHtmlToText(d.correctionNoteEn || `Verdict updated: ${existing.verdict} → ${d.verdict}`, 1500),
       previousVerdict: existing.verdict,
       newVerdict: d.verdict || existing.verdict,
       editorName: auth.user.name,
@@ -141,18 +114,20 @@ export async function DELETE(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireEditorialSession(request, ["admin"]);
-  if (!auth.ok) {
-    return NextResponse.json({ error: auth.error }, { status: auth.status });
-  }
+  const auth = await requireEditorialSession(request);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+
   const { id } = await context.params;
-  await db.delete(schema.factChecks).where(or(eq(schema.factChecks.id, id), eq(schema.factChecks.slug, id)));
+  const existing = await getFactCheckByIdOrSlug(id);
+  if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+  await getAdminDb().collection("fact_checks").doc(existing.id).delete();
   await writeAuditLog({
     userId: auth.user.id,
     userEmail: auth.user.email,
     action: "FACT_CHECK_DELETED",
     entityType: "fact_check",
-    entityId: id,
+    entityId: existing.id,
   });
   return NextResponse.json({ ok: true });
 }

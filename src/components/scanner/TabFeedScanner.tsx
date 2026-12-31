@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { onAuthStateChanged, type User } from "firebase/auth";
 import {
   AlertTriangle,
   ExternalLink,
@@ -12,6 +13,7 @@ import {
 } from "lucide-react";
 import { useLanguage } from "@/components/LanguageProvider";
 import { getDistrictLabel } from "@/lib/constants";
+import { auth } from "@/lib/firebase";
 import { formatBilingualDateTime } from "@/lib/i18n";
 import { safeHref } from "@/lib/sanitize";
 
@@ -64,8 +66,8 @@ export function TabFeedScanner() {
   const [keywordCount, setKeywordCount] = useState(0);
   const [customUrl, setCustomUrl] = useState("");
   const [persist, setPersist] = useState(false);
-  const [csrfToken, setCsrfToken] = useState<string | null>(null);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [isEditor, setIsEditor] = useState(false);
 
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,15 +90,25 @@ export function TabFeedScanner() {
       })
       .catch(() => {});
 
-    fetch("/api/auth/me")
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.authenticated) {
-          setIsAuthenticated(true);
-          setCsrfToken(d.csrfToken || null);
-        }
-      })
-      .catch(() => {});
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      setCurrentUser(fbUser);
+      if (!fbUser) {
+        setIsEditor(false);
+        return;
+      }
+      try {
+        const idToken = await fbUser.getIdToken();
+        const res = await fetch("/api/auth/me", {
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        const data = await res.json();
+        setIsEditor(Boolean(data.authenticated));
+      } catch {
+        setIsEditor(false);
+      }
+    });
+
+    return () => unsub();
   }, []);
 
   const handleRunScan = async (useCustom = false) => {
@@ -104,12 +116,18 @@ export function TabFeedScanner() {
     setError(null);
     setActionMsg(null);
     try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      const wantsPersist = isEditor && persist && Boolean(currentUser);
+      if (wantsPersist && currentUser) {
+        const idToken = await currentUser.getIdToken();
+        headers.Authorization = `Bearer ${idToken}`;
+      }
       const res = await fetch("/api/scan/feeds", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           customUrl: useCustom ? customUrl.trim() : "",
-          persist: isAuthenticated && persist,
+          persist: wantsPersist,
           maxPerSource: 20,
         }),
       });
@@ -121,8 +139,8 @@ export function TabFeedScanner() {
       if (data.persisted) {
         setActionMsg(
           locale === "bn"
-            ? `${data.persistedNewCount} টি নতুন আইটেম ডাটাবেসে সংরক্ষিত হয়েছে।`
-            : `Saved ${data.persistedNewCount} new hits to SQLite.`
+            ? `${data.persistedNewCount} টি নতুন আইটেম আর্কাইভে সংরক্ষিত হয়েছে।`
+            : `Saved ${data.persistedNewCount} new hits to archive.`
         );
       }
     } catch (err) {
@@ -135,20 +153,21 @@ export function TabFeedScanner() {
   const handlePromote = async (hit: FeedHit, action: "send_to_triage" | "create_draft") => {
     setActionMsg(null);
     setError(null);
-    if (!isAuthenticated || !csrfToken) {
+    if (!isEditor || !currentUser) {
       setError(
         locale === "bn"
-          ? "ট্রায়াজ কিউ বা খসড়া তৈরির জন্য অনুগ্রহ করে /admin পেজে সম্পাদক হিসেবে লগইন করুন।"
+          ? "ট্রায়াজ কিউ বা খসড়া তৈরির জন্য অনুগ্রহ করে /admin পেজে সম্পাদক হিসেবে সাইন ইন করুন।"
           : "Sign in at /admin as an editor to send hits to the Triage Queue or create draft Fact-Checks."
       );
       return;
     }
     try {
+      const idToken = await currentUser.getIdToken();
       const res = await fetch("/api/scan/feeds/promote", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-csrf-token": csrfToken,
+          Authorization: `Bearer ${idToken}`,
         },
         body: JSON.stringify({
           action,
@@ -242,7 +261,7 @@ export function TabFeedScanner() {
           </div>
         </div>
 
-        {isAuthenticated && (
+        {isEditor && (
           <label className="mt-3 inline-flex items-center gap-2 text-xs font-semibold">
             <input
               type="checkbox"
@@ -250,8 +269,8 @@ export function TabFeedScanner() {
               onChange={(e) => setPersist(e.target.checked)}
             />
             {locale === "bn"
-              ? "নতুন হিটগুলো SQLite ডাটাবেসে সংরক্ষণ করুন (অ্যাডমিন মোড)"
-              : "Persist new hits to SQLite database (Editor mode)"}
+              ? "নতুন হিটগুলো আর্কাইভ ডাটাবেসে সংরক্ষণ করুন (অ্যাডমিন মোড)"
+              : "Persist new hits to the archive database (Editor mode)"}
           </label>
         )}
 

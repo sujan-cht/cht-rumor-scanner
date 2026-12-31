@@ -1,13 +1,10 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 import { NextResponse } from "next/server";
-import { db, schema } from "@/db";
 import { requireEditorialSession, writeAuditLog } from "@/lib/auth";
-import { computeServerDHash, computeServerSha256 } from "@/lib/phash-server";
+import { getAdminDb } from "@/lib/firebase-admin";
 import { stripHtmlToText } from "@/lib/sanitize";
 
-const MAX_BYTES = 8 * 1024 * 1024;
+const MAX_INLINE_BYTES = 450 * 1024; // Persist inline Data URL safely within Firestore 1MB doc limit
 
 function sniffMime(buf: Buffer): string | null {
   if (buf.length < 12) return null;
@@ -20,10 +17,8 @@ function sniffMime(buf: Buffer): string | null {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireEditorialSession(request, ["admin", "editor"]);
-  if (!auth.ok) {
-    return NextResponse.json({ error: auth.error }, { status: auth.status });
-  }
+  const auth = await requireEditorialSession(request);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   const form = await request.formData();
   const file = form.get("file");
@@ -32,8 +27,8 @@ export async function POST(request: Request) {
   }
 
   const uploaded = file as File;
-  if (uploaded.size > MAX_BYTES) {
-    return NextResponse.json({ error: "File exceeds 8 MB limit." }, { status: 400 });
+  if (uploaded.size > 5 * 1024 * 1024) {
+    return NextResponse.json({ error: "File exceeds 5 MB limit." }, { status: 400 });
   }
 
   const buf = Buffer.from(await uploaded.arrayBuffer());
@@ -42,26 +37,27 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Only valid JPG, PNG, or WebP images accepted." }, { status: 400 });
   }
 
-  const ext = mimeType === "image/png" ? ".png" : mimeType === "image/webp" ? ".webp" : ".jpg";
-  const filename = `ev-${crypto.randomUUID()}${ext}`;
-  const uploadDir = process.env.UPLOAD_DIR || path.join(process.cwd(), "data", "uploads");
-  fs.mkdirSync(uploadDir, { recursive: true });
-  fs.writeFileSync(path.join(uploadDir, filename), buf);
+  const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
+  const clientPhash = String(form.get("phash") || "").trim();
+  const phash = /^[0-9a-fA-F]{16}$/.test(clientPhash) ? clientPhash.toLowerCase() : null;
+  const filePath =
+    buf.byteLength <= MAX_INLINE_BYTES
+      ? `data:${mimeType};base64,${buf.toString("base64")}`
+      : null;
 
-  const sha256 = computeServerSha256(buf);
-  const phash = await computeServerDHash(buf);
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
 
-  await db.insert(schema.evidenceItems).values({
+  await getAdminDb().collection("evidence_items").doc(id).set({
     id,
     factCheckId: String(form.get("factCheckId") || "") || null,
+    factFileItemId: null,
     labelBn: stripHtmlToText(String(form.get("labelBn") || "আর্কাইভকৃত প্রমাণ"), 200),
     labelEn: stripHtmlToText(String(form.get("labelEn") || "Archived Evidence"), 200),
     evidenceType: String(form.get("evidenceType") || "screenshot"),
     originalUrl: stripHtmlToText(String(form.get("originalUrl") || ""), 1000) || null,
     archiveUrl: stripHtmlToText(String(form.get("archiveUrl") || ""), 1000) || null,
-    filePath: `/api/uploads/${filename}`,
+    filePath,
     sha256,
     phash,
     mimeType,
@@ -78,16 +74,11 @@ export async function POST(request: Request) {
     action: "EVIDENCE_UPLOADED",
     entityType: "evidence_item",
     entityId: id,
-    details: { sha256, phash },
+    details: { sha256, phash, inlineStored: Boolean(filePath) },
   });
 
-  return NextResponse.json({
-    ok: true,
-    id,
-    filePath: `/api/uploads/${filename}`,
-    sha256,
-    phash,
-    byteSize: buf.byteLength,
-    mimeType,
-  }, { status: 201 });
+  return NextResponse.json(
+    { ok: true, id, sha256, phash, byteSize: buf.byteLength, mimeType },
+    { status: 201 }
+  );
 }

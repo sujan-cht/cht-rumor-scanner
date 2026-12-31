@@ -1,17 +1,10 @@
-import { desc } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { db, schema } from "@/db";
 import { requireEditorialSession } from "@/lib/auth";
+import { listAuditLogs } from "@/lib/firestore-data";
 
-export async function GET() {
-  const auth = await requireEditorialSession();
+export async function GET(request: Request) {
+  const auth = await requireEditorialSession(request);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
-
-  const logs = await db
-    .select()
-    .from(schema.auditLogs)
-    .orderBy(desc(schema.auditLogs.createdAt))
-    .limit(150);
-
-  return NextResponse.json({ items: logs });
+  const items = await listAuditLogs(150);
+  return NextResponse.json({ items });
 }

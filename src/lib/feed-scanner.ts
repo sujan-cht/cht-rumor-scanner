@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { XMLParser } from "fast-xml-parser";
-import { eq } from "drizzle-orm";
-import { db, schema } from "@/db";
+import { getAdminDb } from "./firebase-admin";
+import { listFeedSources, listRiskKeywords } from "./firestore-data";
 import { safeFetchText } from "./ssrf";
 import { stripHtmlToText } from "./sanitize";
 import {
@@ -72,7 +72,6 @@ function asArray<T>(val: T | T[] | undefined | null): T[] {
 
 function safeIsoDate(raw: string): string | null {
   if (!raw) return null;
-  // GDELT seendate format: YYYYMMDDTHHMMSSZ
   const gdeltMatch = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/i.exec(raw.trim());
   if (gdeltMatch) {
     const iso = `${gdeltMatch[1]}-${gdeltMatch[2]}-${gdeltMatch[3]}T${gdeltMatch[4]}:${gdeltMatch[5]}:${gdeltMatch[6]}Z`;
@@ -91,7 +90,6 @@ export function parseRssOrAtom(
   const parsed = xmlParser.parse(xml) as Record<string, unknown>;
   const items: ParsedFeedItem[] = [];
 
-  // RSS 2.0 / RDF
   const rssChannel = (parsed?.rss as Record<string, unknown>)?.channel as Record<string, unknown> | undefined;
   const rdfRoot = parsed?.["rdf:RDF"] as Record<string, unknown> | undefined;
   const rssEntries = asArray(rssChannel?.item ?? rdfRoot?.item);
@@ -111,7 +109,6 @@ export function parseRssOrAtom(
     items.push({ title, url: link, publishedAt: pubDate, snippet, sourceName, feedSourceId });
   }
 
-  // Atom 1.0
   const atomFeed = parsed?.feed as Record<string, unknown> | undefined;
   const atomEntries = asArray(atomFeed?.entry);
   for (const raw of atomEntries.slice(0, maxItems)) {
@@ -191,16 +188,12 @@ export async function runFeedScan(options: {
   const { customUrl, persist = false, sourceIds, maxPerSource = 25 } = options;
   const scannedAt = new Date().toISOString();
 
-  const keywords = await db
-    .select()
-    .from(schema.riskKeywords)
-    .where(eq(schema.riskKeywords.isActive, true));
+  const [keywords, activeSources] = await Promise.all([
+    listRiskKeywords(true),
+    listFeedSources(true),
+  ]);
 
-  let sourcesToScan = await db
-    .select()
-    .from(schema.feedSources)
-    .where(eq(schema.feedSources.isActive, true));
-
+  let sourcesToScan = activeSources;
   if (sourceIds && sourceIds.length > 0) {
     const idSet = new Set(sourceIds);
     sourcesToScan = sourcesToScan.filter((s) => idSet.has(s.id));
@@ -225,6 +218,7 @@ export async function runFeedScan(options: {
     ];
   }
 
+  const db = getAdminDb();
   const sourceReports: FeedScanSourceReport[] = [];
   const allParsed: ParsedFeedItem[] = [];
 
@@ -256,10 +250,10 @@ export async function runFeedScan(options: {
       });
 
       if (persist && source.id !== "custom-adhoc") {
-        await db
-          .update(schema.feedSources)
-          .set({ lastScannedAt: scannedAt, lastStatus: `ok (${parsed.length})`, lastError: null })
-          .where(eq(schema.feedSources.id, source.id));
+        await db.collection("feed_sources").doc(source.id).set(
+          { lastScannedAt: scannedAt, lastStatus: `ok (${parsed.length})`, lastError: null },
+          { merge: true }
+        );
       }
 
       return parsed;
@@ -275,21 +269,18 @@ export async function runFeedScan(options: {
         error: message,
       });
       if (persist && source.id !== "custom-adhoc") {
-        await db
-          .update(schema.feedSources)
-          .set({ lastScannedAt: scannedAt, lastStatus: "error", lastError: message.slice(0, 300) })
-          .where(eq(schema.feedSources.id, source.id));
+        await db.collection("feed_sources").doc(source.id).set(
+          { lastScannedAt: scannedAt, lastStatus: "error", lastError: message.slice(0, 300) },
+          { merge: true }
+        );
       }
       return [];
     }
   });
 
   const batches = await Promise.all(scanPromises);
-  for (const batch of batches) {
-    allParsed.push(...batch);
-  }
+  for (const batch of batches) allParsed.push(...batch);
 
-  // Deduplicate by normalized URL hash
   const seenUrlHash = new Set<string>();
   const evaluated: EvaluatedFeedHit[] = [];
 
@@ -307,11 +298,7 @@ export async function runFeedScan(options: {
 
     for (const kw of keywords) {
       if (kw.normalizedTerm && normCombined.includes(kw.normalizedTerm)) {
-        matchedKeywords.push({
-          term: kw.term,
-          category: kw.category,
-          severity: kw.severity,
-        });
+        matchedKeywords.push({ term: kw.term, category: kw.category, severity: kw.severity });
         const weight = kw.severity === "high" ? 35 : kw.severity === "medium" ? 20 : 8;
         riskScore += weight;
         if (kw.category !== "district_cue") {
@@ -319,8 +306,6 @@ export async function runFeedScan(options: {
         }
       }
     }
-
-    // Clamp risk score to 0..100
     riskScore = Math.min(100, riskScore);
 
     evaluated.push({
@@ -334,7 +319,6 @@ export async function runFeedScan(options: {
     });
   }
 
-  // Cluster narratives across fetched items (Unicode BN/EN similarity)
   const clusters = clusterNarratives(
     evaluated.map((h) => ({
       id: h.id,
@@ -344,17 +328,11 @@ export async function runFeedScan(options: {
     })),
     0.34
   );
-
   const clusterByItem = new Map<string, string>();
   for (const cluster of clusters) {
-    for (const itemId of cluster.itemIds) {
-      clusterByItem.set(itemId, cluster.clusterId);
-    }
+    for (const itemId of cluster.itemIds) clusterByItem.set(itemId, cluster.clusterId);
   }
-
-  for (const hit of evaluated) {
-    hit.clusterId = clusterByItem.get(hit.id);
-  }
+  for (const hit of evaluated) hit.clusterId = clusterByItem.get(hit.id);
 
   evaluated.sort(
     (a, b) =>
@@ -366,10 +344,11 @@ export async function runFeedScan(options: {
   if (persist) {
     for (const hit of evaluated) {
       if (hit.feedSourceId === "custom-adhoc") continue;
-      const inserted = await db
-        .insert(schema.feedHits)
-        .values({
-          id: crypto.randomUUID(),
+      const docRef = db.collection("feed_hits").doc(hit.urlHash);
+      const snap = await docRef.get();
+      if (!snap.exists) {
+        await docRef.set({
+          id: hit.urlHash,
           feedSourceId: hit.feedSourceId,
           title: hit.title,
           url: hit.url,
@@ -382,20 +361,13 @@ export async function runFeedScan(options: {
           riskFlagsJson: JSON.stringify(hit.riskFlags),
           clusterId: hit.clusterId ?? null,
           status: hit.riskScore >= 20 ? "flagged" : "new",
+          triageId: null,
           createdAt: scannedAt,
-        })
-        .onConflictDoNothing({ target: schema.feedHits.urlHash });
-      if ((inserted as unknown as { changes?: number })?.changes) {
+        });
         persistedNewCount += 1;
       }
     }
   }
 
-  return {
-    scannedAt,
-    sourceReports,
-    hits: evaluated,
-    clusters,
-    persistedNewCount,
-  };
+  return { scannedAt, sourceReports, hits: evaluated, clusters, persistedNewCount };
 }

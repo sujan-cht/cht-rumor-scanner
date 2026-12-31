@@ -1,7 +1,7 @@
-import { eq, or } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { db, schema } from "@/db";
+import { verifyEditorialRequest } from "@/lib/auth";
 import { generateClaimReviewJsonLd } from "@/lib/claim-review";
+import { getFactCheckByIdOrSlug } from "@/lib/firestore-data";
 
 export async function GET(
   request: Request,
@@ -11,17 +11,11 @@ export async function GET(
   const { searchParams } = new URL(request.url);
   const locale = searchParams.get("lang") === "en" ? "en" : "bn";
 
-  const rows = await db
-    .select()
-    .from(schema.factChecks)
-    .where(or(eq(schema.factChecks.id, id), eq(schema.factChecks.slug, id)))
-    .limit(1);
-
-  if (!rows[0]) {
+  const fc = await getFactCheckByIdOrSlug(id);
+  if (!fc || (fc.status !== "published" && !(await verifyEditorialRequest(request)))) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  const fc = rows[0];
   let social: Array<{ name: string }> = [];
   let media: Array<{ name: string }> = [];
   try {
@@ -32,6 +26,7 @@ export async function GET(
     media = [];
   }
 
+  const origin = new URL(request.url).origin;
   const jsonLd = generateClaimReviewJsonLd({
     slug: fc.slug,
     titleBn: fc.titleBn,
@@ -44,6 +39,7 @@ export async function GET(
     lastUpdatedAt: fc.lastUpdatedAt,
     authorName: fc.authorName,
     spreadSources: [...social.map((s) => s.name), ...media.map((m) => m.name)].filter(Boolean),
+    siteUrl: process.env.NEXT_PUBLIC_SITE_URL || origin,
     locale,
   });
 

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
-import { getSessionFromCookies } from "@/lib/auth";
+import { verifyEditorialRequest } from "@/lib/auth";
 
 const MIME_MAP: Record<string, string> = {
   ".jpg": "image/jpeg",
@@ -11,7 +11,7 @@ const MIME_MAP: Record<string, string> = {
 };
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ filename: string }> }
 ) {
   const { filename } = await context.params;
@@ -21,7 +21,7 @@ export async function GET(
 
   // Tip-line attachments (`tip-*`) are private to authenticated editors for victim safety
   if (filename.startsWith("tip-")) {
-    const user = await getSessionFromCookies();
+    const user = await verifyEditorialRequest(request);
     if (!user) {
       return NextResponse.json({ error: "Authentication required." }, { status: 401 });
     }

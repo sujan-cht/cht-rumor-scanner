@@ -44,6 +44,15 @@ export function TipLineForm() {
           );
         }
         formData.append("screenshot", file);
+        try {
+          const bitmap = await createImageBitmap(file);
+          const { computeBrowserDHash } = await import("@/lib/phash");
+          const dHash = await computeBrowserDHash(bitmap);
+          bitmap.close();
+          formData.append("phash", dHash);
+        } catch {
+          // Proceed without dHash if browser cannot decode bitmap
+        }
       }
 
       const res = await fetch("/api/triage", {

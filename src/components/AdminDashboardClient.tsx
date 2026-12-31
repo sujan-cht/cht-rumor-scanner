@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from "firebase/auth";
 import {
+  ExternalLink,
   FileCheck2,
   Inbox,
   KeyRound,
@@ -23,7 +25,10 @@ import {
   VERDICT_KEYS,
   getDistrictLabel,
 } from "@/lib/constants";
+import { auth, googleProvider } from "@/lib/firebase";
 import { formatBilingualDateTime } from "@/lib/i18n";
+import { computeBrowserDHash } from "@/lib/phash";
+import { safeHref } from "@/lib/sanitize";
 
 interface UserInfo {
   id: string;
@@ -78,14 +83,34 @@ type AdminTab = "triage" | "composer" | "sources" | "keywords" | "audit";
 export function AdminDashboardClient() {
   const { locale } = useLanguage();
   const [checkingAuth, setCheckingAuth] = useState(true);
+  const [fbUser, setFbUser] = useState<User | null>(null);
   const [user, setUser] = useState<UserInfo | null>(null);
-  const [csrfToken, setCsrfToken] = useState<string>("");
 
-  // Login form
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  // Sign-In state
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
+  const [popupFallback, setPopupFallback] = useState(false);
+  const standaloneHref = useSyncExternalStore(
+    () => () => {},
+    () => {
+      const u = new URL(window.location.href);
+      if (u.hostname === "127.0.0.1") u.hostname = "localhost";
+      return u.toString();
+    },
+    () => ""
+  );
+  const isEmbedded = useSyncExternalStore(
+    () => () => {},
+    () => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    },
+    () => false
+  );
+  const showBrowserFallback = isEmbedded || popupFallback;
 
   // Dashboard state
   const [tab, setTab] = useState<AdminTab>("triage");
@@ -125,12 +150,27 @@ export function AdminDashboardClient() {
   const [newKwCategory, setNewKwCategory] = useState("casualty_claim");
   const [newKwSeverity, setNewKwSeverity] = useState("medium");
 
-  const loadAllData = useCallback(async () => {
+  const getAuthHeaders = useCallback(
+    async (extra?: Record<string, string>): Promise<Record<string, string>> => {
+      const current = auth.currentUser || fbUser;
+      if (!current) throw new Error("Please sign in with Google first.");
+      const idToken = await current.getIdToken();
+      return {
+        Authorization: `Bearer ${idToken}`,
+        ...extra,
+      };
+    },
+    [fbUser]
+  );
+
+  const loadAllData = useCallback(async (activeUser: User) => {
+    const idToken = await activeUser.getIdToken();
+    const headers = { Authorization: `Bearer ${idToken}` };
     const [tr, sr, kw, au] = await Promise.all([
-      fetch("/api/triage").then((r) => (r.ok ? r.json() : { items: [] })),
-      fetch("/api/admin/sources").then((r) => (r.ok ? r.json() : { items: [] })),
-      fetch("/api/admin/keywords").then((r) => (r.ok ? r.json() : { items: [] })),
-      fetch("/api/admin/audit").then((r) => (r.ok ? r.json() : { items: [] })),
+      fetch("/api/triage", { headers }).then((r) => (r.ok ? r.json() : { items: [] })),
+      fetch("/api/admin/sources", { headers }).then((r) => (r.ok ? r.json() : { items: [] })),
+      fetch("/api/admin/keywords", { headers }).then((r) => (r.ok ? r.json() : { items: [] })),
+      fetch("/api/admin/audit", { headers }).then((r) => (r.ok ? r.json() : { items: [] })),
     ]);
     setTriage(tr.items || []);
     setSources(sr.items || []);
@@ -139,216 +179,292 @@ export function AdminDashboardClient() {
   }, []);
 
   useEffect(() => {
-    fetch("/api/auth/me")
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.authenticated && d.user) {
-          setUser(d.user);
-          setCsrfToken(d.csrfToken || "");
-          loadAllData();
-        }
-      })
-      .finally(() => setCheckingAuth(false));
-  }, [loadAllData]);
+    const currentUrl = new URL(window.location.href);
+    if (currentUrl.hostname === "127.0.0.1") {
+      currentUrl.hostname = "localhost";
+      window.location.replace(currentUrl.toString());
+      return;
+    }
 
-  const handleLogin = async (e: FormEvent) => {
-    e.preventDefault();
+    const unsub = onAuthStateChanged(auth, async (nextFbUser) => {
+      setFbUser(nextFbUser);
+      if (!nextFbUser) {
+        setUser(null);
+        setCheckingAuth(false);
+        return;
+      }
+      try {
+        const idToken = await nextFbUser.getIdToken();
+        const res = await fetch("/api/auth/me", {
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        const data = await res.json();
+        if (data.authenticated && data.user) {
+          setUser(data.user);
+          setLoginError(null);
+          await loadAllData(nextFbUser);
+        } else {
+          setUser(null);
+          setLoginError(
+            locale === "bn"
+              ? `${nextFbUser.email || "এই অ্যাকাউন্ট"} সম্পাদকীয় অ্যাডমিন হিসেবে অনুমোদিত নয়। অনুগ্রহ করে অনুমোদিত Google অ্যাকাউন্ট দিয়ে সাইন ইন করুন।`
+              : `${nextFbUser.email || "This account"} is not authorized as an editorial administrator.`
+          );
+        }
+      } catch {
+        setUser(null);
+        setLoginError("Could not verify editorial session.");
+      } finally {
+        setCheckingAuth(false);
+      }
+    });
+
+    return () => unsub();
+  }, [loadAllData, locale]);
+
+  const handleGoogleSignIn = async () => {
+    const currentUrl = new URL(window.location.href);
+    if (currentUrl.hostname === "127.0.0.1") {
+      currentUrl.hostname = "localhost";
+      window.location.replace(currentUrl.toString());
+      return;
+    }
     setLoginError(null);
     setLoggingIn(true);
     try {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Login failed.");
-      setUser(data.user);
-      setCsrfToken(data.csrfToken || "");
-      setPassword("");
-      await loadAllData();
+      await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setLoginError(err instanceof Error ? err.message : "Authentication failed.");
+      const code = (err as { code?: string })?.code || "";
+      if (
+        code === "auth/popup-blocked" ||
+        code === "auth/popup-closed-by-user" ||
+        code === "auth/cancelled-popup-request" ||
+        code === "auth/unauthorized-domain"
+      ) {
+        setPopupFallback(true);
+      }
+      setLoginError(
+        err instanceof Error
+          ? err.message
+          : locale === "bn"
+          ? "Google সাইন-ইন সম্পন্ন করা যায়নি।"
+          : "Google sign-in could not be completed."
+      );
     } finally {
       setLoggingIn(false);
     }
   };
 
   const handleLogout = async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
+    await signOut(auth);
     setUser(null);
-    setCsrfToken("");
+    setFbUser(null);
+    setTriage([]);
+    setSources([]);
+    setKeywords([]);
+    setAudits([]);
   };
 
   const updateTriageStatus = async (id: string, nextStatus: string) => {
     setErrorMsg(null);
     setFeedback(null);
-    const res = await fetch(`/api/triage/${id}`, {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        "x-csrf-token": csrfToken,
-      },
-      body: JSON.stringify({ status: nextStatus }),
-    });
-    if (!res.ok) {
-      setErrorMsg("Failed to update triage status.");
-      return;
+    try {
+      const headers = await getAuthHeaders({ "Content-Type": "application/json" });
+      const res = await fetch(`/api/triage/${id}`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (!res.ok) {
+        setErrorMsg("Failed to update triage status.");
+        return;
+      }
+      setFeedback(`Updated status → ${nextStatus}`);
+      if (auth.currentUser) await loadAllData(auth.currentUser);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to update triage status.");
     }
-    setFeedback(`Updated status → ${nextStatus}`);
-    await loadAllData();
   };
 
   const handleCreateFactCheck = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setFeedback(null);
-    const res = await fetch("/api/fact-checks", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-csrf-token": csrfToken,
-      },
-      body: JSON.stringify({
-        slug,
-        titleBn,
-        titleEn,
-        summaryBn,
-        summaryEn,
-        verdict,
-        district,
-        mediaType,
-        platforms: ["facebook"],
-        topicTags: [district],
-        claimedTextBn: claimedBn,
-        claimedTextEn: claimedEn,
-        factEvidenceBn: evidenceBn,
-        factEvidenceEn: evidenceEn,
-        competingPerspectivesBn: competingBn,
-        competingPerspectivesEn: competingEn,
-        status,
-        isFeatured: false,
-        isTrending: false,
-        isDemoTemplate: false,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setErrorMsg(data.error || "Could not create Fact-Check.");
-      return;
-    }
-
-    if (evFile && data.id) {
-      const fd = new FormData();
-      fd.append("file", evFile);
-      fd.append("factCheckId", data.id);
-      fd.append("labelBn", "সম্পাদকীয় প্রমাণ");
-      fd.append("labelEn", "Editorial Evidence");
-      fd.append("isRedacted", "true");
-      await fetch("/api/evidence/upload", {
+    try {
+      const headers = await getAuthHeaders({ "Content-Type": "application/json" });
+      const res = await fetch("/api/fact-checks", {
         method: "POST",
-        headers: { "x-csrf-token": csrfToken },
-        body: fd,
+        headers,
+        body: JSON.stringify({
+          slug,
+          titleBn,
+          titleEn,
+          summaryBn,
+          summaryEn,
+          verdict,
+          district,
+          mediaType,
+          platforms: ["facebook"],
+          topicTags: [district],
+          claimedTextBn: claimedBn,
+          claimedTextEn: claimedEn,
+          factEvidenceBn: evidenceBn,
+          factEvidenceEn: evidenceEn,
+          competingPerspectivesBn: competingBn,
+          competingPerspectivesEn: competingEn,
+          status,
+          isFeatured: false,
+          isTrending: false,
+          isDemoTemplate: false,
+        }),
       });
-    }
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || "Could not create Fact-Check.");
+        return;
+      }
 
-    setFeedback(`Saved Fact-Check: ${data.slug} (${status})`);
-    setSlug("");
-    setTitleBn("");
-    setTitleEn("");
-    setSummaryBn("");
-    setSummaryEn("");
-    setClaimedBn("");
-    setClaimedEn("");
-    setEvidenceBn("");
-    setEvidenceEn("");
-    setCompetingBn("");
-    setCompetingEn("");
-    setEvFile(null);
-    await loadAllData();
+      if (evFile && data.id) {
+        const fd = new FormData();
+        fd.append("file", evFile);
+        fd.append("factCheckId", data.id);
+        fd.append("labelBn", "সম্পাদকীয় প্রমাণ");
+        fd.append("labelEn", "Editorial Evidence");
+        fd.append("isRedacted", "true");
+        try {
+          const bitmap = await createImageBitmap(evFile);
+          const dHash = await computeBrowserDHash(bitmap);
+          bitmap.close();
+          fd.append("phash", dHash);
+        } catch {
+          // Proceed without dHash if bitmap decoding fails
+        }
+        const uploadHeaders = await getAuthHeaders();
+        await fetch("/api/evidence/upload", {
+          method: "POST",
+          headers: uploadHeaders,
+          body: fd,
+        });
+      }
+
+      setFeedback(`Saved Fact-Check: ${data.slug} (${status})`);
+      setSlug("");
+      setTitleBn("");
+      setTitleEn("");
+      setSummaryBn("");
+      setSummaryEn("");
+      setClaimedBn("");
+      setClaimedEn("");
+      setEvidenceBn("");
+      setEvidenceEn("");
+      setCompetingBn("");
+      setCompetingEn("");
+      setEvFile(null);
+      if (auth.currentUser) await loadAllData(auth.currentUser);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Could not create Fact-Check.");
+    }
   };
 
   const handleAddFeedSource = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setFeedback(null);
-    const res = await fetch("/api/admin/sources", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-csrf-token": csrfToken,
-      },
-      body: JSON.stringify({
-        name: newFeedName,
-        url: newFeedUrl,
-        feedType: newFeedType,
-        language: "mixed",
-        districtFocus: "all_cht",
-        isActive: true,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setErrorMsg(data.error || "Failed to add feed source.");
-      return;
+    try {
+      const headers = await getAuthHeaders({ "Content-Type": "application/json" });
+      const res = await fetch("/api/admin/sources", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          name: newFeedName,
+          url: newFeedUrl,
+          feedType: newFeedType,
+          language: "mixed",
+          districtFocus: "all_cht",
+          isActive: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || "Failed to add feed source.");
+        return;
+      }
+      setNewFeedName("");
+      setNewFeedUrl("");
+      setFeedback("Added feed source to watchlist.");
+      if (auth.currentUser) await loadAllData(auth.currentUser);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to add feed source.");
     }
-    setNewFeedName("");
-    setNewFeedUrl("");
-    setFeedback("Added feed source to watchlist.");
-    await loadAllData();
   };
 
   const handleDeleteSource = async (id: string) => {
-    await fetch(`/api/admin/sources?id=${encodeURIComponent(id)}`, {
-      method: "DELETE",
-      headers: { "x-csrf-token": csrfToken },
-    });
-    await loadAllData();
+    try {
+      const headers = await getAuthHeaders();
+      await fetch(`/api/admin/sources?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers,
+      });
+      if (auth.currentUser) await loadAllData(auth.currentUser);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to delete source.");
+    }
   };
 
   const handleAddKeyword = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setFeedback(null);
-    const res = await fetch("/api/admin/keywords", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-csrf-token": csrfToken,
-      },
-      body: JSON.stringify({
-        term: newKwTerm,
-        category: newKwCategory,
-        severity: newKwSeverity,
-        language: /[\u0980-\u09FF]/.test(newKwTerm) ? "bn" : "en",
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setErrorMsg(data.error || "Failed to add keyword.");
-      return;
+    try {
+      const headers = await getAuthHeaders({ "Content-Type": "application/json" });
+      const res = await fetch("/api/admin/keywords", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          term: newKwTerm,
+          category: newKwCategory,
+          severity: newKwSeverity,
+          language: /[\u0980-\u09FF]/.test(newKwTerm) ? "bn" : "en",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || "Failed to add keyword.");
+        return;
+      }
+      setNewKwTerm("");
+      setFeedback("Added risk keyword to lexicon.");
+      if (auth.currentUser) await loadAllData(auth.currentUser);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to add keyword.");
     }
-    setNewKwTerm("");
-    setFeedback("Added risk keyword to lexicon.");
-    await loadAllData();
   };
 
   const handleDeleteKeyword = async (id: string) => {
-    await fetch(`/api/admin/keywords?id=${encodeURIComponent(id)}`, {
-      method: "DELETE",
-      headers: { "x-csrf-token": csrfToken },
-    });
-    await loadAllData();
+    try {
+      const headers = await getAuthHeaders();
+      await fetch(`/api/admin/keywords?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers,
+      });
+      if (auth.currentUser) await loadAllData(auth.currentUser);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to delete keyword.");
+    }
   };
 
   if (checkingAuth) {
-    return <div className="surface-card rounded-xl p-8 text-sm">Checking editorial session...</div>;
+    return (
+      <div className="surface-card rounded-xl p-8 text-sm">
+        {locale === "bn" ? "সম্পাদকীয় সেশন যাচাই হচ্ছে..." : "Checking editorial session..."}
+      </div>
+    );
   }
 
   if (!user) {
     return (
       <div className="mx-auto max-w-md">
-        <form onSubmit={handleLogin} className="surface-card space-y-4 rounded-xl p-6 sm:p-8">
+        <div className="surface-card space-y-5 rounded-xl p-6 sm:p-8">
           <div className="flex items-center gap-2.5">
             <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#0f4c5c] text-white">
               <KeyRound className="h-5 w-5" aria-hidden="true" />
@@ -357,7 +473,11 @@ export function AdminDashboardClient() {
               <h2 className="font-display text-xl font-bold">
                 {locale === "bn" ? "সম্পাদকীয় লগইন" : "Editorial Desk Sign-In"}
               </h2>
-              <p className="text-muted text-xs">Role-based access • bcrypt + CSRF protected</p>
+              <p className="text-muted text-xs">
+                {locale === "bn"
+                  ? "কেবল অনুমোদিত সম্পাদকীয় Google অ্যাকাউন্টের জন্য সংরক্ষিত"
+                  : "Restricted to authorized editorial Google accounts"}
+              </p>
             </div>
           </div>
 
@@ -367,42 +487,50 @@ export function AdminDashboardClient() {
             </div>
           )}
 
-          <div>
-            <label htmlFor="admin-email" className="block text-xs font-bold">Email</label>
-            <input
-              id="admin-email"
-              type="email"
-              required
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="mt-1 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label htmlFor="admin-pass" className="block text-xs font-bold">Password</label>
-            <input
-              id="admin-pass"
-              type="password"
-              required
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-2 text-sm"
-            />
-          </div>
           <button
-            type="submit"
+            type="button"
             disabled={loggingIn}
-            className="brand-bg w-full rounded-md py-2.5 text-sm font-bold hover:opacity-90 disabled:opacity-60"
+            onClick={handleGoogleSignIn}
+            className="brand-bg inline-flex w-full items-center justify-center gap-2 rounded-md py-2.5 text-sm font-bold hover:opacity-90 disabled:opacity-60"
           >
-            {loggingIn ? "Signing in..." : "Sign In"}
+            {loggingIn
+              ? locale === "bn"
+                ? "সাইন ইন হচ্ছে..."
+                : "Signing in..."
+              : locale === "bn"
+              ? "Google দিয়ে সাইন ইন করুন"
+              : "Sign in with Google"}
           </button>
-          <p className="text-muted text-xs">
-            Create or reset an admin account locally with{" "}
-            <code className="font-mono">npm run db:create-admin</code>.
-          </p>
-        </form>
+
+          {fbUser && (
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full rounded-md border border-[var(--border-subtle)] py-2 text-xs font-semibold hover:border-red-600 hover:text-red-700"
+            >
+              {locale === "bn" ? "ভিন্ন অ্যাকাউন্টে পরিবর্তন করুন" : "Switch Google Account"}
+            </button>
+          )}
+
+          {showBrowserFallback && standaloneHref && (
+            <div className="surface-subtle space-y-2 rounded-lg p-3 text-xs">
+              <p className="text-muted">
+                {locale === "bn"
+                  ? "এমবেডেড প্রিভিউতে পপআপ ব্লক হলে নতুন ব্রাউজার ট্যাবে খুলে সাইন ইন করুন।"
+                  : "If sign-in popups are blocked inside an embedded preview, open this page directly in your browser."}
+              </p>
+              <a
+                href={standaloneHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="brand-text inline-flex items-center gap-1 font-bold hover:underline"
+              >
+                <span>Open in Browser to Sign In</span>
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+            </div>
+          )}
+        </div>
       </div>
     );
   }
@@ -497,10 +625,34 @@ export function AdminDashboardClient() {
                   </select>
                 </div>
                 <p className="leading-relaxed">{row.claimText}</p>
+                {row.attachmentPath && row.attachmentPath.startsWith("data:image/") && (
+                  <div className="pt-1">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={row.attachmentPath}
+                      alt={`Screenshot for ${row.trackingCode}`}
+                      className="max-h-40 rounded border border-[var(--border-subtle)] object-contain"
+                    />
+                  </div>
+                )}
                 <div className="text-muted flex flex-wrap gap-4 text-xs">
-                  {row.suspectUrl && <span className="break-all">URL: {row.suspectUrl}</span>}
-                  {row.attachmentPath && (
-                    <a href={row.attachmentPath} target="_blank" rel="noopener noreferrer" className="brand-text font-bold hover:underline">
+                  {row.suspectUrl && (
+                    <a
+                      href={safeHref(row.suspectUrl)}
+                      target="_blank"
+                      rel="noopener noreferrer nofollow"
+                      className="brand-text break-all hover:underline"
+                    >
+                      URL: {row.suspectUrl}
+                    </a>
+                  )}
+                  {row.attachmentPath && !row.attachmentPath.startsWith("data:image/") && (
+                    <a
+                      href={safeHref(row.attachmentPath)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="brand-text font-bold hover:underline"
+                    >
                       View Private Screenshot
                     </a>
                   )}

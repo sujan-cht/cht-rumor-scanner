@@ -1,9 +1,8 @@
 import crypto from "node:crypto";
-import { desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { db, schema } from "@/db";
-import { getSessionFromCookies } from "@/lib/auth";
+import { verifyEditorialRequest } from "@/lib/auth";
+import { listFeedHits, listFeedSources, listRiskKeywords } from "@/lib/firestore-data";
 import { runFeedScan } from "@/lib/feed-scanner";
 import { checkRateLimit, getClientIpFromHeaders } from "@/lib/rate-limit";
 import { validatePublicUrl } from "@/lib/ssrf";
@@ -16,16 +15,11 @@ const scanPostSchema = z.object({
 });
 
 export async function GET() {
-  const sources = await db.select().from(schema.feedSources).orderBy(schema.feedSources.name);
-  const recentHits = await db
-    .select()
-    .from(schema.feedHits)
-    .orderBy(desc(schema.feedHits.createdAt))
-    .limit(80);
-  const keywords = await db
-    .select()
-    .from(schema.riskKeywords)
-    .where(eq(schema.riskKeywords.isActive, true));
+  const [sources, recentHits, keywords] = await Promise.all([
+    listFeedSources(false),
+    listFeedHits(80),
+    listRiskKeywords(true),
+  ]);
 
   return NextResponse.json({
     sources,
@@ -58,23 +52,16 @@ export async function POST(request: Request) {
 
   const parsed = scanPostSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json(
-      { error: "Invalid scan options.", issues: parsed.error.issues },
-      { status: 400 }
-    );
+    return NextResponse.json({ error: "Invalid scan options.", issues: parsed.error.issues }, { status: 400 });
   }
 
   if (parsed.data.customUrl) {
     const check = await validatePublicUrl(parsed.data.customUrl);
     if (!check.safe) {
-      return NextResponse.json(
-        { error: `Custom feed URL blocked: ${check.reason}` },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: `Custom feed URL blocked: ${check.reason}` }, { status: 400 });
     }
   }
 
-  // Only allow persisting hits to SQLite for authenticated editors or valid cron Bearer secret
   let allowPersist = false;
   if (parsed.data.persist) {
     const authHeader = request.headers.get("authorization") || "";
@@ -87,9 +74,8 @@ export async function POST(request: Request) {
         allowPersist = true;
       }
     }
-    if (!allowPersist) {
-      const user = await getSessionFromCookies();
-      if (user) allowPersist = true;
+    if (!allowPersist && (await verifyEditorialRequest(request))) {
+      allowPersist = true;
     }
   }
 
@@ -100,8 +86,5 @@ export async function POST(request: Request) {
     maxPerSource: parsed.data.maxPerSource,
   });
 
-  return NextResponse.json({
-    ...result,
-    persisted: allowPersist,
-  });
+  return NextResponse.json({ ...result, persisted: allowPersist });
 }

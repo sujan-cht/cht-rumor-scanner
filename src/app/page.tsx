@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { desc, eq, sql } from "drizzle-orm";
 import {
   ArrowRight,
   BarChart3,
@@ -10,7 +9,6 @@ import {
   SearchCheck,
   TrendingUp,
 } from "lucide-react";
-import { db, schema } from "@/db";
 import { StatsCharts } from "@/components/StatsCharts";
 import { VerdictBadge } from "@/components/VerdictBadge";
 import {
@@ -18,6 +16,13 @@ import {
   getDistrictLabel,
   getMediaTypeLabel,
 } from "@/lib/constants";
+import {
+  listEvidenceItems,
+  listFactChecks,
+  listFactFileItems,
+  listFactFiles,
+  listTriageSubmissions,
+} from "@/lib/firestore-data";
 import { UI_STRINGS, formatBilingualDate, t } from "@/lib/i18n";
 import { getServerLocale } from "@/lib/i18n-server";
 
@@ -26,45 +31,20 @@ export const dynamic = "force-dynamic";
 export default async function HomePage() {
   const locale = await getServerLocale();
 
-  const factChecks = await db
-    .select()
-    .from(schema.factChecks)
-    .where(eq(schema.factChecks.status, "published"))
-    .orderBy(desc(schema.factChecks.isFeatured), desc(schema.factChecks.firstPublishedAt))
-    .limit(9);
+  const [allPublished, factFiles, ffItems, evidence, pendingTriageRows] =
+    await Promise.all([
+      listFactChecks({ includeDrafts: false }),
+      listFactFiles(false),
+      listFactFileItems(),
+      listEvidenceItems(),
+      listTriageSubmissions("new"),
+    ]);
 
-  const factFiles = await db
-    .select()
-    .from(schema.factFiles)
-    .where(eq(schema.factFiles.status, "published"))
-    .orderBy(desc(schema.factFiles.isFeatured), desc(schema.factFiles.lastUpdatedAt))
-    .limit(6);
-
-  const ffCountsRaw = await db
-    .select({
-      factFileId: schema.factFileItems.factFileId,
-      count: sql<number>`count(*)`,
-    })
-    .from(schema.factFileItems)
-    .groupBy(schema.factFileItems.factFileId);
-  const ffCountMap = new Map(ffCountsRaw.map((r) => [r.factFileId, Number(r.count)]));
-
-  const allPublished = await db
-    .select({
-      verdict: schema.factChecks.verdict,
-      district: schema.factChecks.district,
-      platformsJson: schema.factChecks.platformsJson,
-    })
-    .from(schema.factChecks)
-    .where(eq(schema.factChecks.status, "published"));
-
-  const [{ evidenceCount }] = await db
-    .select({ evidenceCount: sql<number>`count(*)` })
-    .from(schema.evidenceItems);
-  const [{ pendingTriage }] = await db
-    .select({ pendingTriage: sql<number>`count(*)` })
-    .from(schema.triageSubmissions)
-    .where(eq(schema.triageSubmissions.status, "new"));
+  const factChecks = allPublished.slice(0, 9);
+  const ffCountMap = new Map<string, number>();
+  for (const it of ffItems) {
+    ffCountMap.set(it.factFileId, (ffCountMap.get(it.factFileId) ?? 0) + 1);
+  }
 
   const byVerdict: Record<string, number> = {};
   const byDistrict: Record<string, number> = {};
@@ -75,9 +55,7 @@ export default async function HomePage() {
     byDistrict[row.district] = (byDistrict[row.district] ?? 0) + 1;
     try {
       const plats = JSON.parse(row.platformsJson || "[]") as string[];
-      for (const p of plats) {
-        byPlatform[p] = (byPlatform[p] ?? 0) + 1;
-      }
+      for (const p of plats) byPlatform[p] = (byPlatform[p] ?? 0) + 1;
     } catch {
       // ignore
     }
@@ -114,17 +92,13 @@ export default async function HomePage() {
         </div>
       </div>
 
-      {/* Main Content Container */}
       <div className="mx-auto max-w-7xl space-y-12 px-4 py-8 sm:px-6">
-        {/* Transparent Demo Notice Banner */}
         <div className="surface-subtle flex items-start gap-3 rounded-lg px-4 py-3 text-xs sm:text-sm">
           <Info className="brand-text mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <p className="text-muted">
-            {t(UI_STRINGS.home.demoNotice, locale)}
-          </p>
+          <p className="text-muted">{t(UI_STRINGS.home.demoNotice, locale)}</p>
         </div>
 
-        {/* Hero Lead Fact-Check + Scanner CTA */}
+        {/* Hero Lead Fact-Check + Scanner Lab Summary */}
         <section className="grid gap-6 lg:grid-cols-12">
           {heroEntry && (
             <article className="surface-card group overflow-hidden rounded-xl lg:col-span-8">
@@ -182,7 +156,6 @@ export default async function HomePage() {
             </article>
           )}
 
-          {/* Side Newsroom Lab Card */}
           <aside className="surface-card flex flex-col justify-between rounded-xl p-6 lg:col-span-4">
             <div>
               <div className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-[#0f4c5c] text-white">
@@ -213,13 +186,13 @@ export default async function HomePage() {
                   <dt className="text-muted text-[11px] font-semibold">
                     {t(UI_STRINGS.home.totalEvidence, locale)}
                   </dt>
-                  <dd className="font-display text-xl font-bold">{Number(evidenceCount ?? 0)}</dd>
+                  <dd className="font-display text-xl font-bold">{evidence.length}</dd>
                 </div>
                 <div className="surface-subtle rounded-lg p-2.5">
                   <dt className="text-muted text-[11px] font-semibold">
                     {t(UI_STRINGS.home.pendingTriage, locale)}
                   </dt>
-                  <dd className="font-display text-xl font-bold">{Number(pendingTriage ?? 0)}</dd>
+                  <dd className="font-display text-xl font-bold">{pendingTriageRows.length}</dd>
                 </div>
               </dl>
             </div>
@@ -241,7 +214,6 @@ export default async function HomePage() {
           </aside>
         </section>
 
-        {/* District & Topic Filters */}
         <section>
           <div className="mb-4 flex items-center justify-between">
             <h2 className="font-display text-xl font-bold">
@@ -270,7 +242,6 @@ export default async function HomePage() {
           </div>
         </section>
 
-        {/* Latest Fact-Checks Grid */}
         <section>
           <div className="mb-5 flex items-end justify-between border-b border-[var(--border-subtle)] pb-2.5">
             <h2 className="font-display text-2xl font-bold">
@@ -327,7 +298,6 @@ export default async function HomePage() {
           </div>
         </section>
 
-        {/* Featured Living Fact Files Carousel */}
         <section>
           <div className="mb-5 flex flex-wrap items-end justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
             <div>
@@ -335,9 +305,7 @@ export default async function HomePage() {
                 <FileStack className="brand-text h-6 w-6" aria-hidden="true" />
                 {t(UI_STRINGS.home.featuredFactFiles, locale)}
               </h2>
-              <p className="text-muted text-sm">
-                {t(UI_STRINGS.home.featuredFactFilesSub, locale)}
-              </p>
+              <p className="text-muted text-sm">{t(UI_STRINGS.home.featuredFactFilesSub, locale)}</p>
             </div>
             <Link href="/fact-files" className="brand-text inline-flex items-center gap-1 text-sm font-semibold hover:underline">
               {t(UI_STRINGS.home.viewAll, locale)}
@@ -363,14 +331,10 @@ export default async function HomePage() {
                 <div className="flex flex-1 flex-col justify-between p-5">
                   <div>
                     <div className="text-muted text-xs font-semibold uppercase tracking-wide">
-                      {getDistrictLabel(ff.district, locale)} •{" "}
-                      {formatBilingualDate(ff.lastUpdatedAt, locale)}
+                      {getDistrictLabel(ff.district, locale)} • {formatBilingualDate(ff.lastUpdatedAt, locale)}
                     </div>
                     <h3 className="font-display mt-1.5 text-lg font-bold leading-snug">
-                      <Link
-                        href={`/fact-files/${ff.slug}`}
-                        className="hover:text-[var(--brand-primary)] hover:underline"
-                      >
+                      <Link href={`/fact-files/${ff.slug}`} className="hover:text-[var(--brand-primary)] hover:underline">
                         {locale === "bn" ? ff.titleBn : ff.titleEn}
                       </Link>
                     </h3>
@@ -379,10 +343,7 @@ export default async function HomePage() {
                     </p>
                   </div>
                   <div className="mt-4 border-t border-[var(--border-subtle)] pt-3">
-                    <Link
-                      href={`/fact-files/${ff.slug}`}
-                      className="brand-text inline-flex items-center gap-1 text-sm font-bold hover:underline"
-                    >
+                    <Link href={`/fact-files/${ff.slug}`} className="brand-text inline-flex items-center gap-1 text-sm font-bold hover:underline">
                       {locale === "bn" ? "ডসিয়ার খুলুন" : "Open living dossier"}
                       <ArrowRight className="h-4 w-4" aria-hidden="true" />
                     </Link>
@@ -393,7 +354,6 @@ export default async function HomePage() {
           </div>
         </section>
 
-        {/* Statistics Snapshot */}
         <section>
           <div className="mb-5 flex items-end justify-between border-b border-[var(--border-subtle)] pb-2.5">
             <h2 className="font-display flex items-center gap-2 text-2xl font-bold">
@@ -405,13 +365,7 @@ export default async function HomePage() {
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
           </div>
-          <StatsCharts
-            byVerdict={byVerdict}
-            byPlatform={byPlatform}
-            byDistrict={byDistrict}
-            locale={locale}
-            compact
-          />
+          <StatsCharts byVerdict={byVerdict} byPlatform={byPlatform} byDistrict={byDistrict} locale={locale} compact />
         </section>
       </div>
     </div>

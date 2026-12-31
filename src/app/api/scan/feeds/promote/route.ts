@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { db, schema } from "@/db";
 import { requireEditorialSession, writeAuditLog } from "@/lib/auth";
+import { getAdminDb } from "@/lib/firebase-admin";
 import { stripHtmlToText } from "@/lib/sanitize";
 
 const promoteSchema = z.object({
@@ -17,10 +17,8 @@ const promoteSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const auth = await requireEditorialSession(request, ["admin", "editor", "reviewer"]);
-  if (!auth.ok) {
-    return NextResponse.json({ error: auth.error }, { status: auth.status });
-  }
+  const auth = await requireEditorialSession(request);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   let body: unknown;
   try {
@@ -36,11 +34,12 @@ export async function POST(request: Request) {
 
   const d = parsed.data;
   const now = new Date().toISOString();
+  const db = getAdminDb();
 
   if (d.action === "send_to_triage") {
     const id = crypto.randomUUID();
     const trackingCode = `CHT-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
-    await db.insert(schema.triageSubmissions).values({
+    await db.collection("triage_submissions").doc(id).set({
       id,
       trackingCode,
       sourceType: "feed_hit",
@@ -52,8 +51,16 @@ export async function POST(request: Request) {
         `Promoted from Scanner Lab Live Feed (${d.sourceName || "RSS/GDELT"}). ${d.snippet || ""}`,
         1500
       ),
+      contactOptional: null,
+      attachmentPath: null,
+      attachmentSha256: null,
+      attachmentPhash: null,
+      attachmentMime: null,
       status: "new",
       assignedToUserId: auth.user.id,
+      linkedFactCheckId: null,
+      reviewNote: null,
+      ipHash: null,
       createdAt: now,
       updatedAt: now,
     });
@@ -77,7 +84,7 @@ export async function POST(request: Request) {
     .replace(/^-|-$/g, "");
   const slug = `${baseSlug || "draft-claim"}-${crypto.randomBytes(3).toString("hex")}`;
 
-  await db.insert(schema.factChecks).values({
+  await db.collection("fact_checks").doc(id).set({
     id,
     slug,
     titleBn: `[খসড়া] ${stripHtmlToText(d.title, 260)}`,
@@ -94,18 +101,21 @@ export async function POST(request: Request) {
     lastUpdatedAt: now,
     claimedTextBn: stripHtmlToText(d.title, 2000),
     claimedTextEn: stripHtmlToText(d.title, 2000),
-    spreadSocialJson: JSON.stringify([]),
+    spreadSocialJson: "[]",
     spreadMediaJson: JSON.stringify(
       d.url ? [{ name: d.sourceName || "Monitored Feed", url: d.url, archiveUrl: "" }] : []
     ),
     factEvidenceBn: "[যাচাই প্রয়োজন] লাইভ ফিড থেকে খসড়া হিসেবে যুক্ত হয়েছে। মানব সম্পাদকের চূড়ান্ত যাচাইয়ের পূর্বে প্রকাশ করবেন না।",
     factEvidenceEn: "[Needs Verification] Imported from Live Feed Monitor. Human editorial verification required before publishing.",
+    competingPerspectivesBn: null,
+    competingPerspectivesEn: null,
     coverImageUrl: "/images/factfile-dossier.jpg",
     authorName: auth.user.name,
     status: "draft",
     isFeatured: false,
     isTrending: false,
     isDemoTemplate: false,
+    viewCount: 0,
     createdAt: now,
     updatedAt: now,
   });

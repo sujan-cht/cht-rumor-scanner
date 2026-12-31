@@ -1,0 +1,90 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Public editorial catalogs managed strictly by the server Admin SDK (allow write: if false):
+//   fact_checks, fact_files, fact_file_items, evidence_items, corrections, investigations,
+//   feed_sources, feed_hits, risk_keywords.
+// - Private operational collections (contain optional tipster contact/IP hash or audit history):
+//   triage_submissions, audit_logs.
+//
+// Access Matrix:
+// - fact_checks / fact_files -> get, list: published docs publicly readable OR admin; write: server-only (false).
+// - fact_file_items / evidence_items / corrections / investigations / feed_sources / feed_hits -> get, list: admin only from client (app reads via server Admin SDK); write: server-only (false).
+// - risk_keywords / triage_submissions / audit_logs -> get, list: admin only; write: server-only (false).
+// - All writes happen strictly via Next.js server API routes using firebase-admin after verifyIdToken().
+// - Default deny on all unmatched paths.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated()
+        && request.auth.token.email == 'chakmalanguage.aca@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    match /fact_checks/{docId} {
+      allow get: if isAdmin() || (resource != null && resource.data.status == 'published');
+      allow list: if isAdmin() || resource.data.status == 'published';
+      allow create, update, delete: if false;
+    }
+
+    match /fact_files/{docId} {
+      allow get: if isAdmin() || (resource != null && resource.data.status == 'published');
+      allow list: if isAdmin() || resource.data.status == 'published';
+      allow create, update, delete: if false;
+    }
+
+    match /fact_file_items/{docId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /evidence_items/{docId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /corrections/{docId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /investigations/{docId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /feed_sources/{docId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /feed_hits/{docId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /risk_keywords/{docId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /triage_submissions/{docId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /audit_logs/{docId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

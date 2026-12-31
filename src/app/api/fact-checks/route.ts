@@ -1,105 +1,46 @@
 import crypto from "node:crypto";
-import { and, desc, eq, gte, like, lte, or, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { db, schema } from "@/db";
-import { getSessionFromCookies, requireEditorialSession, writeAuditLog } from "@/lib/auth";
+import { requireEditorialSession, verifyEditorialRequest, writeAuditLog } from "@/lib/auth";
+import { getAdminDb } from "@/lib/firebase-admin";
+import { listFactChecks } from "@/lib/firestore-data";
 import { stripHtmlToText } from "@/lib/sanitize";
 import { factCheckCreateSchema } from "@/lib/validation";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const q = (searchParams.get("q") || "").trim();
-  const district = searchParams.get("district") || "";
-  const verdict = searchParams.get("verdict") || "";
-  const platform = searchParams.get("platform") || "";
-  const mediaType = searchParams.get("mediaType") || "";
-  const topic = searchParams.get("topic") || "";
-  const from = searchParams.get("from") || "";
-  const to = searchParams.get("to") || "";
-  const includeDrafts = searchParams.get("includeDrafts") === "1";
+  const includeDraftsParam = searchParams.get("includeDrafts") === "1";
+  const isAdmin = includeDraftsParam ? Boolean(await verifyEditorialRequest(request)) : false;
+
   const page = Math.max(1, Number(searchParams.get("page") || 1) || 1);
   const limit = Math.min(50, Math.max(1, Number(searchParams.get("limit") || 12) || 12));
 
-  const conditions = [];
+  const all = await listFactChecks({
+    includeDrafts: isAdmin,
+    q: (searchParams.get("q") || "").trim(),
+    district: searchParams.get("district") || "",
+    verdict: searchParams.get("verdict") || "",
+    platform: searchParams.get("platform") || "",
+    mediaType: searchParams.get("mediaType") || "",
+    topic: searchParams.get("topic") || "",
+    from: searchParams.get("from") || "",
+    to: searchParams.get("to") || "",
+  });
 
-  if (includeDrafts) {
-    const user = await getSessionFromCookies();
-    if (!user) {
-      conditions.push(eq(schema.factChecks.status, "published"));
-    }
-  } else {
-    conditions.push(eq(schema.factChecks.status, "published"));
-  }
-
-  if (district && district !== "all") {
-    conditions.push(eq(schema.factChecks.district, district));
-  }
-  if (verdict && verdict !== "all") {
-    conditions.push(eq(schema.factChecks.verdict, verdict));
-  }
-  if (mediaType && mediaType !== "all") {
-    conditions.push(eq(schema.factChecks.mediaType, mediaType));
-  }
-  if (platform && platform !== "all") {
-    conditions.push(like(schema.factChecks.platformsJson, `%"${platform}"%`));
-  }
-  if (topic && topic !== "all") {
-    conditions.push(
-      or(
-        like(schema.factChecks.topicTagsJson, `%"${topic}"%`),
-        eq(schema.factChecks.district, topic)
-      )
-    );
-  }
-  if (from) {
-    conditions.push(gte(schema.factChecks.firstPublishedAt, from));
-  }
-  if (to) {
-    conditions.push(lte(schema.factChecks.firstPublishedAt, `${to}T23:59:59.999Z`));
-  }
-  if (q) {
-    const pattern = `%${q}%`;
-    conditions.push(
-      or(
-        like(schema.factChecks.titleBn, pattern),
-        like(schema.factChecks.titleEn, pattern),
-        like(schema.factChecks.summaryBn, pattern),
-        like(schema.factChecks.summaryEn, pattern),
-        like(schema.factChecks.claimedTextBn, pattern),
-        like(schema.factChecks.claimedTextEn, pattern)
-      )
-    );
-  }
-
-  const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
-
-  const [{ count }] = await db
-    .select({ count: sql<number>`count(*)` })
-    .from(schema.factChecks)
-    .where(whereClause);
-
-  const items = await db
-    .select()
-    .from(schema.factChecks)
-    .where(whereClause)
-    .orderBy(desc(schema.factChecks.firstPublishedAt))
-    .limit(limit)
-    .offset((page - 1) * limit);
+  const total = all.length;
+  const items = all.slice((page - 1) * limit, page * limit);
 
   return NextResponse.json({
     items,
-    total: Number(count ?? 0),
+    total,
     page,
     limit,
-    totalPages: Math.max(1, Math.ceil(Number(count ?? 0) / limit)),
+    totalPages: Math.max(1, Math.ceil(total / limit)),
   });
 }
 
 export async function POST(request: Request) {
-  const auth = await requireEditorialSession(request, ["admin", "editor"]);
-  if (!auth.ok) {
-    return NextResponse.json({ error: auth.error }, { status: auth.status });
-  }
+  const auth = await requireEditorialSession(request);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   let body: unknown;
   try {
@@ -120,7 +61,7 @@ export async function POST(request: Request) {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
 
-  await db.insert(schema.factChecks).values({
+  await getAdminDb().collection("fact_checks").doc(id).set({
     id,
     slug: data.slug,
     titleBn: stripHtmlToText(data.titleBn, 300),
@@ -149,6 +90,7 @@ export async function POST(request: Request) {
     isFeatured: data.isFeatured,
     isTrending: data.isTrending,
     isDemoTemplate: data.isDemoTemplate,
+    viewCount: 0,
     createdAt: now,
     updatedAt: now,
   });
