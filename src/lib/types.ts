@@ -34,6 +34,9 @@ export interface FactCheckRecord {
   truthLeadBn?: string | null;
   truthLeadEn?: string | null;
   verificationChecksJson?: string | null;
+  deletedAt?: string | null;
+  deletedBy?: string | null;
+  previousStatus?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -56,6 +59,9 @@ export interface FactFileRecord {
   lastChangelogNoteEn: string | null;
   firstPublishedAt: string;
   lastUpdatedAt: string;
+  deletedAt?: string | null;
+  deletedBy?: string | null;
+  previousStatus?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -139,6 +145,9 @@ export interface TriageSubmissionRecord {
   matchedTargetsJson?: string;
   manipulationTacticsJson?: string;
   autoAlerted?: boolean;
+  deletedAt?: string | null;
+  deletedBy?: string | null;
+  previousStatus?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -176,6 +185,9 @@ export interface FeedHitRecord {
   clusterId: string | null;
   status: string;
   triageId: string | null;
+  deletedAt?: string | null;
+  deletedBy?: string | null;
+  previousStatus?: string | null;
   createdAt: string;
 }
 
@@ -203,8 +215,29 @@ export interface AdminAlertRecord {
   deliveryErrorsJson: string;
   status: string;
   reviewNote: string | null;
+  deletedAt?: string | null;
+  deletedBy?: string | null;
+  previousStatus?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export type TrashEntityType =
+  | "fact_check"
+  | "fact_file"
+  | "triage_submission"
+  | "admin_alert"
+  | "feed_hit";
+
+export interface TrashItemSummary {
+  id: string;
+  entityType: TrashEntityType;
+  titleBn: string;
+  titleEn: string;
+  previousStatus: string;
+  deletedAt: string;
+  deletedBy: string | null;
+  slug?: string;
 }
 
 export interface RiskKeywordRecord {

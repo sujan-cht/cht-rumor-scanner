@@ -44,8 +44,8 @@ export const UI_STRINGS = {
     viewAllArchive: { bn: "পূর্ণ আর্কাইভ দেখুন", en: "Browse full archive" },
     openScanner: { bn: "স্ক্যানার ল্যাব খুলুন", en: "Open Scanner Lab" },
     demoNotice: {
-      bn: "নোট: এখানে প্রদর্শিত নমুনা প্রতিবেদনগুলো [DEMO TEMPLATE] হিসেবে চিহ্নিত এবং কোনো প্রকৃত ব্যক্তি বা সংস্থার বিরুদ্ধে অভিযোগ নয়।",
-      en: "Note: Sample editorial entries are explicitly labeled [DEMO TEMPLATE] and contain no real-world accusations or fabricated quotes.",
+      bn: "সম্পাদকীয় সূত্র নোট: প্রকাশিত প্রতিবেদনগুলো রিউমর স্ক্যানার বাংলাদেশ, ডিসমিসল্যাব ও ফ্যাক্টওয়াচ বাংলাদেশের যাচাইকৃত মূল সূত্রের লিংকসহ সংকলিত; নতুন যেকোনো দাবি মানবিক যাচাইয়ের পরই প্রকাশিত হয়।",
+      en: "Editorial note: Published reports summarize verified findings with attribution links to Rumor Scanner Bangladesh, Dismislab, and Fact-Watch. All new submissions require human editorial review before publication.",
     },
     byVerdict: { bn: "রায় অনুযায়ী", en: "By Verdict" },
     byPlatform: { bn: "প্ল্যাটফর্ম উৎস", en: "By Platform" },

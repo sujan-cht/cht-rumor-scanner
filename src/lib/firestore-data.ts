@@ -1,6 +1,7 @@
-import firebaseConfig from "../../firebase-applet-config.json";
 import { DEFAULT_FEED_SOURCES, DEFAULT_RISK_KEYWORDS } from "./default-feeds";
 import { getAdminDb, hasAdminCredentials } from "./firebase-admin";
+import { readLocalStore } from "./local-store";
+import { isDemoRecord, isTrashedRecord } from "./real-cht-data";
 import type {
   AdminAlertRecord,
   AuditLogRecord,
@@ -16,83 +17,6 @@ import type {
   TriageSubmissionRecord,
 } from "./types";
 
-type FirestoreValue = {
-  stringValue?: string;
-  booleanValue?: boolean;
-  integerValue?: string;
-  doubleValue?: number;
-  nullValue?: null;
-  timestampValue?: string;
-};
-
-function decodeFirestoreValue(val: FirestoreValue | undefined): unknown {
-  if (!val) return null;
-  if ("stringValue" in val) return val.stringValue ?? "";
-  if ("booleanValue" in val) return Boolean(val.booleanValue);
-  if ("integerValue" in val) return Number(val.integerValue ?? 0);
-  if ("doubleValue" in val) return Number(val.doubleValue ?? 0);
-  if ("timestampValue" in val) return val.timestampValue ?? "";
-  return null;
-}
-
-function decodeFirestoreDoc<T>(doc: { name?: string; fields?: Record<string, FirestoreValue> }): T {
-  const out: Record<string, unknown> = {};
-  const idFromName = doc.name ? doc.name.split("/").pop() || "" : "";
-  if (idFromName) out.id = idFromName;
-  for (const [k, v] of Object.entries(doc.fields || {})) {
-    out[k] = decodeFirestoreValue(v);
-  }
-  return out as T;
-}
-
-const publicRestCache = new Map<string, { expiresAt: number; data: unknown }>();
-
-/**
- * Reads published public documents (`status == 'published'`) via the Cloud Firestore REST API.
- * Strictly respects `firestore.rules` (works without Admin SDK credentials on hosts like cPanel).
- */
-async function queryPublicFirestore<T>(
-  collectionId: "fact_checks" | "fact_files",
-  limit = 100
-): Promise<T[]> {
-  const cacheKey = `${collectionId}:${limit}`;
-  const cached = publicRestCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.data as T[];
-  }
-
-  try {
-    const endpoint = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents:runQuery`;
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(8_000),
-      body: JSON.stringify({
-        structuredQuery: {
-          from: [{ collectionId }],
-          where: {
-            fieldFilter: {
-              field: { fieldPath: "status" },
-              op: "EQUAL",
-              value: { stringValue: "published" },
-            },
-          },
-          limit,
-        },
-      }),
-    });
-    if (!res.ok) return [];
-    const rows = (await res.json()) as Array<{ document?: { name?: string; fields?: Record<string, FirestoreValue> } }>;
-    const decoded = rows
-      .filter((r) => r.document)
-      .map((r) => decodeFirestoreDoc<T>(r.document!));
-    publicRestCache.set(cacheKey, { expiresAt: Date.now() + 30_000, data: decoded });
-    return decoded;
-  } catch {
-    return [];
-  }
-}
-
 async function listCollection<T>(name: string): Promise<T[]> {
   if (!hasAdminCredentials()) return [];
   try {
@@ -105,6 +29,9 @@ async function listCollection<T>(name: string): Promise<T[]> {
 
 export async function listFactChecks(filters?: {
   includeDrafts?: boolean;
+  includeTrashed?: boolean;
+  onlyTrashed?: boolean;
+  includeDemo?: boolean;
   q?: string;
   district?: string;
   verdict?: string;
@@ -116,14 +43,17 @@ export async function listFactChecks(filters?: {
 }): Promise<FactCheckRecord[]> {
   let rows: FactCheckRecord[] = hasAdminCredentials()
     ? await listCollection<FactCheckRecord>("fact_checks")
-    : [];
+    : readLocalStore().factChecks;
 
-  // Fallback to Firestore REST API for published public entries on non-GCP hosts (e.g. cPanel)
-  if (rows.length === 0 && !filters?.includeDrafts) {
-    rows = await queryPublicFirestore<FactCheckRecord>("fact_checks", 150);
+  if (!filters?.includeDemo) {
+    rows = rows.filter((r) => !isDemoRecord(r));
   }
-
-  if (!filters?.includeDrafts) {
+  if (filters?.onlyTrashed) {
+    rows = rows.filter((r) => isTrashedRecord(r));
+  } else if (!filters?.includeTrashed) {
+    rows = rows.filter((r) => !isTrashedRecord(r));
+  }
+  if (!filters?.includeDrafts && !filters?.onlyTrashed) {
     rows = rows.filter((r) => r.status === "published");
   }
   if (filters?.district && filters.district !== "all") {
@@ -168,36 +98,57 @@ export async function listFactChecks(filters?: {
   );
 }
 
-export async function getFactCheckByIdOrSlug(idOrSlug: string): Promise<FactCheckRecord | null> {
+export async function getFactCheckByIdOrSlug(
+  idOrSlug: string,
+  options?: { includeTrashed?: boolean }
+): Promise<FactCheckRecord | null> {
   if (hasAdminCredentials()) {
     try {
       const db = getAdminDb();
       const direct = await db.collection("fact_checks").doc(idOrSlug).get();
-      if (direct.exists) return { id: direct.id, ...(direct.data() as object) } as FactCheckRecord;
+      if (direct.exists) {
+        const rec = { id: direct.id, ...(direct.data() as object) } as FactCheckRecord;
+        if (isDemoRecord(rec)) return null;
+        if (!options?.includeTrashed && isTrashedRecord(rec)) return null;
+        return rec;
+      }
       const bySlug = await db.collection("fact_checks").where("slug", "==", idOrSlug).limit(1).get();
       if (!bySlug.empty) {
         const d = bySlug.docs[0];
-        return { id: d.id, ...(d.data() as object) } as FactCheckRecord;
+        const rec = { id: d.id, ...(d.data() as object) } as FactCheckRecord;
+        if (isDemoRecord(rec)) return null;
+        if (!options?.includeTrashed && isTrashedRecord(rec)) return null;
+        return rec;
       }
       return null;
     } catch {
-      // fall through to public REST API
+      return null;
     }
   }
-  const published = await queryPublicFirestore<FactCheckRecord>("fact_checks", 150);
-  return published.find((r) => r.id === idOrSlug || r.slug === idOrSlug) ?? null;
+  const found =
+    readLocalStore().factChecks.find((r) => r.id === idOrSlug || r.slug === idOrSlug) ?? null;
+  if (!found || isDemoRecord(found)) return null;
+  if (!options?.includeTrashed && isTrashedRecord(found)) return null;
+  return found;
 }
 
-export async function listFactFiles(includeDrafts = false): Promise<FactFileRecord[]> {
+export async function listFactFiles(
+  includeDrafts = false,
+  options?: { includeTrashed?: boolean; onlyTrashed?: boolean }
+): Promise<FactFileRecord[]> {
   let rows: FactFileRecord[] = hasAdminCredentials()
     ? await listCollection<FactFileRecord>("fact_files")
-    : [];
+    : readLocalStore().factFiles;
 
-  if (rows.length === 0 && !includeDrafts) {
-    rows = await queryPublicFirestore<FactFileRecord>("fact_files", 80);
+  rows = rows.filter((r) => !isDemoRecord(r));
+  if (options?.onlyTrashed) {
+    rows = rows.filter((r) => isTrashedRecord(r));
+  } else if (!options?.includeTrashed) {
+    rows = rows.filter((r) => !isTrashedRecord(r));
   }
-
-  if (!includeDrafts) rows = rows.filter((r) => r.status === "published");
+  if (!includeDrafts && !options?.onlyTrashed) {
+    rows = rows.filter((r) => r.status === "published");
+  }
   return rows.sort(
     (a, b) =>
       Number(b.isFeatured) - Number(a.isFeatured) ||
@@ -205,28 +156,46 @@ export async function listFactFiles(includeDrafts = false): Promise<FactFileReco
   );
 }
 
-export async function getFactFileByIdOrSlug(idOrSlug: string): Promise<FactFileRecord | null> {
+export async function getFactFileByIdOrSlug(
+  idOrSlug: string,
+  options?: { includeTrashed?: boolean }
+): Promise<FactFileRecord | null> {
   if (hasAdminCredentials()) {
     try {
       const db = getAdminDb();
       const direct = await db.collection("fact_files").doc(idOrSlug).get();
-      if (direct.exists) return { id: direct.id, ...(direct.data() as object) } as FactFileRecord;
+      if (direct.exists) {
+        const rec = { id: direct.id, ...(direct.data() as object) } as FactFileRecord;
+        if (isDemoRecord(rec)) return null;
+        if (!options?.includeTrashed && isTrashedRecord(rec)) return null;
+        return rec;
+      }
       const bySlug = await db.collection("fact_files").where("slug", "==", idOrSlug).limit(1).get();
       if (!bySlug.empty) {
         const d = bySlug.docs[0];
-        return { id: d.id, ...(d.data() as object) } as FactFileRecord;
+        const rec = { id: d.id, ...(d.data() as object) } as FactFileRecord;
+        if (isDemoRecord(rec)) return null;
+        if (!options?.includeTrashed && isTrashedRecord(rec)) return null;
+        return rec;
       }
       return null;
     } catch {
-      // fall through to public REST API
+      return null;
     }
   }
-  const published = await queryPublicFirestore<FactFileRecord>("fact_files", 80);
-  return published.find((r) => r.id === idOrSlug || r.slug === idOrSlug) ?? null;
+  const found =
+    readLocalStore().factFiles.find((r) => r.id === idOrSlug || r.slug === idOrSlug) ?? null;
+  if (!found || isDemoRecord(found)) return null;
+  if (!options?.includeTrashed && isTrashedRecord(found)) return null;
+  return found;
 }
 
 export async function listFactFileItems(factFileId?: string): Promise<FactFileItemRecord[]> {
-  if (!hasAdminCredentials()) return [];
+  if (!hasAdminCredentials()) {
+    const rows = readLocalStore().factFileItems;
+    const filtered = factFileId ? rows.filter((r) => r.factFileId === factFileId) : rows;
+    return [...filtered].sort((a, b) => (a.entryNumber || "").localeCompare(b.entryNumber || ""));
+  }
   try {
     const rows = factFileId
       ? (
@@ -243,7 +212,10 @@ export async function listFactFileItems(factFileId?: string): Promise<FactFileIt
 }
 
 export async function listEvidenceItems(factCheckId?: string): Promise<EvidenceItemRecord[]> {
-  if (!hasAdminCredentials()) return [];
+  if (!hasAdminCredentials()) {
+    const rows = readLocalStore().evidenceItems;
+    return factCheckId ? rows.filter((r) => r.factCheckId === factCheckId) : rows;
+  }
   try {
     if (factCheckId) {
       const snap = await getAdminDb()
@@ -259,7 +231,11 @@ export async function listEvidenceItems(factCheckId?: string): Promise<EvidenceI
 }
 
 export async function listCorrections(factCheckId?: string): Promise<CorrectionRecord[]> {
-  if (!hasAdminCredentials()) return [];
+  if (!hasAdminCredentials()) {
+    const rows = readLocalStore().corrections;
+    const filtered = factCheckId ? rows.filter((r) => r.factCheckId === factCheckId) : rows;
+    return [...filtered].sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+  }
   try {
     const rows = factCheckId
       ? (
@@ -276,54 +252,91 @@ export async function listCorrections(factCheckId?: string): Promise<CorrectionR
 }
 
 export async function listInvestigations(): Promise<InvestigationRecord[]> {
-  const rows = await listCollection<InvestigationRecord>("investigations");
-  return rows.sort((a, b) => (b.publishedAt || "").localeCompare(a.publishedAt || ""));
+  const rows = hasAdminCredentials()
+    ? await listCollection<InvestigationRecord>("investigations")
+    : readLocalStore().investigations;
+  return [...rows]
+    .filter((r) => !isDemoRecord(r))
+    .sort((a, b) => (b.publishedAt || "").localeCompare(a.publishedAt || ""));
 }
 
 export async function listFeedSources(onlyActive = false): Promise<FeedSourceRecord[]> {
-  let rows = await listCollection<FeedSourceRecord>("feed_sources");
+  let rows = hasAdminCredentials()
+    ? await listCollection<FeedSourceRecord>("feed_sources")
+    : readLocalStore().feedSources;
   if (rows.length === 0) rows = DEFAULT_FEED_SOURCES;
   if (onlyActive) rows = rows.filter((r) => r.isActive);
-  return rows.sort((a, b) => a.name.localeCompare(b.name));
+  return [...rows].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export async function listFeedHits(limit = 80): Promise<FeedHitRecord[]> {
-  const rows = await listCollection<FeedHitRecord>("feed_hits");
-  return rows
+export async function listFeedHits(
+  limit = 80,
+  options?: { includeTrashed?: boolean; onlyTrashed?: boolean }
+): Promise<FeedHitRecord[]> {
+  let rows = hasAdminCredentials()
+    ? await listCollection<FeedHitRecord>("feed_hits")
+    : readLocalStore().feedHits;
+  if (options?.onlyTrashed) {
+    rows = rows.filter((r) => isTrashedRecord(r));
+  } else if (!options?.includeTrashed) {
+    rows = rows.filter((r) => !isTrashedRecord(r));
+  }
+  return [...rows]
     .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))
     .slice(0, limit);
 }
 
 export async function listRiskKeywords(onlyActive = false): Promise<RiskKeywordRecord[]> {
-  let rows = await listCollection<RiskKeywordRecord>("risk_keywords");
+  let rows = hasAdminCredentials()
+    ? await listCollection<RiskKeywordRecord>("risk_keywords")
+    : readLocalStore().riskKeywords;
   if (rows.length === 0) rows = DEFAULT_RISK_KEYWORDS;
   if (onlyActive) rows = rows.filter((r) => r.isActive);
-  return rows.sort(
+  return [...rows].sort(
     (a, b) => a.category.localeCompare(b.category) || a.term.localeCompare(b.term)
   );
 }
 
-export async function listTriageSubmissions(statusFilter?: string): Promise<TriageSubmissionRecord[]> {
-  let rows = await listCollection<TriageSubmissionRecord>("triage_submissions");
-  if (statusFilter && statusFilter !== "all") {
+export async function listTriageSubmissions(
+  statusFilter?: string,
+  options?: { includeTrashed?: boolean; onlyTrashed?: boolean }
+): Promise<TriageSubmissionRecord[]> {
+  let rows = hasAdminCredentials()
+    ? await listCollection<TriageSubmissionRecord>("triage_submissions")
+    : readLocalStore().triageSubmissions;
+  if (options?.onlyTrashed) {
+    rows = rows.filter((r) => isTrashedRecord(r));
+  } else if (!options?.includeTrashed) {
+    rows = rows.filter((r) => !isTrashedRecord(r));
+  }
+  if (statusFilter && statusFilter !== "all" && !options?.onlyTrashed) {
     rows = rows.filter((r) => r.status === statusFilter);
   }
-  return rows.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+  return [...rows].sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
 }
 
 export async function listAdminAlerts(filters?: {
   status?: string;
   severity?: string;
+  includeTrashed?: boolean;
+  onlyTrashed?: boolean;
   limit?: number;
 }): Promise<AdminAlertRecord[]> {
-  let rows = await listCollection<AdminAlertRecord>("admin_alerts");
-  if (filters?.status && filters.status !== "all") {
+  let rows = hasAdminCredentials()
+    ? await listCollection<AdminAlertRecord>("admin_alerts")
+    : readLocalStore().adminAlerts;
+  if (filters?.onlyTrashed) {
+    rows = rows.filter((r) => isTrashedRecord(r));
+  } else if (!filters?.includeTrashed) {
+    rows = rows.filter((r) => !isTrashedRecord(r));
+  }
+  if (filters?.status && filters.status !== "all" && !filters?.onlyTrashed) {
     rows = rows.filter((r) => r.status === filters.status);
   }
   if (filters?.severity && filters.severity !== "all") {
     rows = rows.filter((r) => r.alertLevel === filters.severity);
   }
-  return rows
+  return [...rows]
     .sort(
       (a, b) =>
         (b.createdAt || "").localeCompare(a.createdAt || "") ||
@@ -333,8 +346,10 @@ export async function listAdminAlerts(filters?: {
 }
 
 export async function listAuditLogs(limit = 150): Promise<AuditLogRecord[]> {
-  const rows = await listCollection<AuditLogRecord>("audit_logs");
-  return rows
+  const rows = hasAdminCredentials()
+    ? await listCollection<AuditLogRecord>("audit_logs")
+    : readLocalStore().auditLogs;
+  return [...rows]
     .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))
     .slice(0, limit);
 }

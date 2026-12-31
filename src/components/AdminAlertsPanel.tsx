@@ -272,7 +272,8 @@ export function AdminAlertsPanel({
                     <button
                       type="button"
                       onClick={() => onDelete(alert.id)}
-                      aria-label={`Delete alert ${alert.title}`}
+                      aria-label={locale === "bn" ? `ট্র্যাশে পাঠান: ${alert.title}` : `Move alert to trash: ${alert.title}`}
+                      title={locale === "bn" ? "ট্র্যাশে পাঠান" : "Move to Trash"}
                       className="text-muted inline-flex h-8 w-8 items-center justify-center rounded-lg hover:text-red-600"
                     >
                       <Trash2 className="h-3.5 w-3.5" />

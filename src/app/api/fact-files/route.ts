@@ -1,13 +1,18 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { requireEditorialSession, writeAuditLog } from "@/lib/auth";
-import { getAdminDb } from "@/lib/firebase-admin";
+import { requireEditorialSession, verifyEditorialRequest, writeAuditLog } from "@/lib/auth";
+import { getAdminDb, hasAdminCredentials } from "@/lib/firebase-admin";
 import { listFactFileItems, listFactFiles } from "@/lib/firestore-data";
+import { mutateLocalStore } from "@/lib/local-store";
 import { stripHtmlToText } from "@/lib/sanitize";
 import { factFileCreateSchema } from "@/lib/validation";
 
-export async function GET() {
-  const [files, allItems] = await Promise.all([listFactFiles(false), listFactFileItems()]);
+export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  const includeDraftsParam = searchParams.get("includeDrafts") === "1";
+  const isAdmin = includeDraftsParam ? Boolean(await verifyEditorialRequest(request)) : false;
+
+  const [files, allItems] = await Promise.all([listFactFiles(isAdmin), listFactFileItems()]);
   const countMap = new Map<string, number>();
   for (const item of allItems) {
     countMap.set(item.factFileId, (countMap.get(item.factFileId) ?? 0) + 1);
@@ -36,8 +41,7 @@ export async function POST(request: Request) {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   const d = parsed.data;
-
-  await getAdminDb().collection("fact_files").doc(id).set({
+  const record = {
     id,
     slug: d.slug,
     titleBn: stripHtmlToText(d.titleBn, 300),
@@ -50,14 +54,25 @@ export async function POST(request: Request) {
     status: d.status,
     coverImageUrl: "/images/factfile-dossier.jpg",
     isFeatured: d.isFeatured,
-    isDemoTemplate: d.isDemoTemplate,
+    isDemoTemplate: false,
     lastChangelogNoteBn: stripHtmlToText(d.lastChangelogNoteBn, 500) || null,
     lastChangelogNoteEn: stripHtmlToText(d.lastChangelogNoteEn, 500) || null,
     firstPublishedAt: now,
     lastUpdatedAt: now,
+    deletedAt: null,
+    deletedBy: null,
+    previousStatus: null,
     createdAt: now,
     updatedAt: now,
-  });
+  };
+
+  if (hasAdminCredentials()) {
+    await getAdminDb().collection("fact_files").doc(id).set(record);
+  } else {
+    mutateLocalStore((store) => {
+      store.factFiles.unshift(record);
+    });
+  }
 
   await writeAuditLog({
     userId: auth.user.id,

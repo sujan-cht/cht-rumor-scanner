@@ -22,12 +22,12 @@ import { analyzeClaimContent, analyzeUrlRisk } from "@/lib/hate-disinfo-detector
 
 const SAMPLE_CLAIMS = {
   bn: [
-    "জরুরি! রাঙ্গামাটির সাজেকে এখনই সবাইকে জানান, ডিলিট হওয়ার আগে শেয়ার করুন — বিদেশি ষড়যন্ত্র ও ভুয়া ফটোকার্ড ভাইরাল!",
-    "খাগড়াছড়িতে পুরোনো মিয়ানমারের ভিডিও দিয়ে বিভ্রান্তিকর দাবি প্রচার",
+    "পাহাড় থেকে সেনা প্রত্যাহারের দাবিতে ৭১ নাগরিকের বিবৃতি দিয়ে প্রথম আলোর ফটোকার্ড ভাইরাল (যাচাইকৃত: ভুয়া)",
+    "মিয়ানমারের পুরোনো গোলাগুলির ভিডিওকে বান্দরবান/সাজেকের ঘটনা দাবিতে প্রচার (যাচাইকৃত: ভিন্ন প্রেক্ষাপট)",
   ],
   en: [
-    "Urgent alert! Share before deleted: unverified clash & foreign conspiracy plot rumor targeting Rangamati indigenous villages",
-    "Fake photocard impersonating mainstream media spreading in Bandarban",
+    "Fake Prothom Alo photocard claiming 71 citizens demanded hill army withdrawal",
+    "Old Myanmar conflict gunfire video shared as recent Sajek / Bandarban clash",
   ],
 };
 

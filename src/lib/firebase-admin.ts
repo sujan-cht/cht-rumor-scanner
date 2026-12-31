@@ -27,9 +27,13 @@ export function getAdminApp(): App {
   if (!globalForAdmin.__chtFirebaseAdminApp) {
     if (getApps().length > 0) {
       globalForAdmin.__chtFirebaseAdminApp = getApps()[0];
-    } else {
+    } else if (hasAdminCredentials()) {
       globalForAdmin.__chtFirebaseAdminApp = initializeApp({
         credential: applicationDefault(),
+        projectId: firebaseConfig.projectId,
+      });
+    } else {
+      globalForAdmin.__chtFirebaseAdminApp = initializeApp({
         projectId: firebaseConfig.projectId,
       });
     }

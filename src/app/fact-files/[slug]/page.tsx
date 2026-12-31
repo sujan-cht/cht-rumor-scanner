@@ -7,6 +7,7 @@ import { getDistrictLabel } from "@/lib/constants";
 import { getFactFileByIdOrSlug, listFactFileItems } from "@/lib/firestore-data";
 import { UI_STRINGS, formatBilingualDateTime, t } from "@/lib/i18n";
 import { getServerLocale } from "@/lib/i18n-server";
+import { safeHref } from "@/lib/sanitize";
 
 export const dynamic = "force-dynamic";
 
@@ -72,10 +73,15 @@ export default async function FactFileDetailPage({
         {items.map((item) => {
           let socialList: string[] = [];
           let mediaList: string[] = [];
+          let sourceLinks: Array<{ label: string; url: string }> = [];
           try {
             socialList = JSON.parse(item.spreadSocialJson || "[]");
             mediaList = JSON.parse(item.spreadMediaJson || "[]");
-          } catch { socialList = []; }
+            sourceLinks = JSON.parse(item.sourcesJson || "[]");
+          } catch {
+            socialList = [];
+            sourceLinks = [];
+          }
           const competing = locale === "bn" ? item.competingPerspectivesBn : item.competingPerspectivesEn;
           return (
             <section key={item.id} id={item.anchorSlug} className="surface-card scroll-mt-28 rounded-xl p-6">
@@ -103,6 +109,22 @@ export default async function FactFileDetailPage({
                 <div className="surface-subtle rounded-lg p-4">
                   <h3 className="text-xs font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-400">{t(UI_STRINGS.entry.theFact, locale)}</h3>
                   <p className="mt-1.5 text-sm leading-relaxed">{locale === "bn" ? item.factBn : item.factEn}</p>
+                  {sourceLinks.length > 0 && (
+                    <div className="mt-3 flex flex-wrap gap-2 border-t border-[var(--border-subtle)] pt-2 text-xs">
+                      <strong className="text-muted">{locale === "bn" ? "মূল সূত্র:" : "Source:"}</strong>
+                      {sourceLinks.map((src, i) => (
+                        <a
+                          key={i}
+                          href={safeHref(src.url)}
+                          target="_blank"
+                          rel="noopener noreferrer nofollow"
+                          className="brand-text font-semibold hover:underline"
+                        >
+                          {src.label}
+                        </a>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
               {competing && (

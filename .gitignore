@@ -24,6 +24,8 @@
 /data/uploads/*
 !/data/uploads/.gitkeep
 /data/cpanel-*.json
+/data/cpanel-*.key
+/data/*.tmp
 /public/uploads/*
 !/public/uploads/.gitkeep
 

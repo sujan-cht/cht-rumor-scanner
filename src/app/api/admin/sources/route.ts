@@ -1,8 +1,9 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { requireEditorialSession, writeAuditLog } from "@/lib/auth";
-import { getAdminDb } from "@/lib/firebase-admin";
+import { getAdminDb, hasAdminCredentials } from "@/lib/firebase-admin";
 import { listFeedSources } from "@/lib/firestore-data";
+import { mutateLocalStore } from "@/lib/local-store";
 import { validatePublicUrl } from "@/lib/ssrf";
 import { feedSourceCreateSchema } from "@/lib/validation";
 
@@ -35,7 +36,7 @@ export async function POST(request: Request) {
   }
 
   const id = crypto.randomUUID();
-  await getAdminDb().collection("feed_sources").doc(id).set({
+  const record = {
     id,
     name: parsed.data.name,
     feedType: parsed.data.feedType,
@@ -47,7 +48,15 @@ export async function POST(request: Request) {
     lastStatus: null,
     lastError: null,
     createdAt: new Date().toISOString(),
-  });
+  };
+
+  if (hasAdminCredentials()) {
+    await getAdminDb().collection("feed_sources").doc(id).set(record);
+  } else {
+    mutateLocalStore((store) => {
+      store.feedSources.push(record);
+    });
+  }
 
   await writeAuditLog({
     userId: auth.user.id,
@@ -69,7 +78,14 @@ export async function DELETE(request: Request) {
   const id = searchParams.get("id");
   if (!id) return NextResponse.json({ error: "Missing id." }, { status: 400 });
 
-  await getAdminDb().collection("feed_sources").doc(id).delete();
+  if (hasAdminCredentials()) {
+    await getAdminDb().collection("feed_sources").doc(id).delete();
+  } else {
+    mutateLocalStore((store) => {
+      store.feedSources = store.feedSources.filter((s) => s.id !== id);
+    });
+  }
+
   await writeAuditLog({
     userId: auth.user.id,
     userEmail: auth.user.email,

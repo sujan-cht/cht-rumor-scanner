@@ -1,21 +1,27 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { requireEditorialSession, verifyEditorialRequest, writeAuditLog } from "@/lib/auth";
-import { getAdminDb } from "@/lib/firebase-admin";
+import { getAdminDb, hasAdminCredentials } from "@/lib/firebase-admin";
 import { listFactChecks } from "@/lib/firestore-data";
+import { mutateLocalStore } from "@/lib/local-store";
 import { stripHtmlToText } from "@/lib/sanitize";
 import { factCheckCreateSchema } from "@/lib/validation";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const includeDraftsParam = searchParams.get("includeDrafts") === "1";
-  const isAdmin = includeDraftsParam ? Boolean(await verifyEditorialRequest(request)) : false;
+  const includeTrashedParam = searchParams.get("includeTrashed") === "1";
+  const isAdmin =
+    includeDraftsParam || includeTrashedParam
+      ? Boolean(await verifyEditorialRequest(request))
+      : false;
 
   const page = Math.max(1, Number(searchParams.get("page") || 1) || 1);
-  const limit = Math.min(50, Math.max(1, Number(searchParams.get("limit") || 12) || 12));
+  const limit = Math.min(100, Math.max(1, Number(searchParams.get("limit") || 12) || 12));
 
   const all = await listFactChecks({
-    includeDrafts: isAdmin,
+    includeDrafts: isAdmin && includeDraftsParam,
+    includeTrashed: isAdmin && includeTrashedParam,
     q: (searchParams.get("q") || "").trim(),
     district: searchParams.get("district") || "",
     verdict: searchParams.get("verdict") || "",
@@ -60,8 +66,7 @@ export async function POST(request: Request) {
   const data = parsed.data;
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-
-  await getAdminDb().collection("fact_checks").doc(id).set({
+  const record = {
     id,
     slug: data.slug,
     titleBn: stripHtmlToText(data.titleBn, 300),
@@ -89,16 +94,27 @@ export async function POST(request: Request) {
     status: data.status,
     isFeatured: data.isFeatured,
     isTrending: data.isTrending,
-    isDemoTemplate: data.isDemoTemplate,
+    isDemoTemplate: false,
     disorderType: data.disorderType || null,
     sevenType: data.sevenType || null,
     manipulationTacticsJson: JSON.stringify(data.manipulationTactics ?? []),
     truthLeadBn: stripHtmlToText(data.truthLeadBn, 1000) || null,
     truthLeadEn: stripHtmlToText(data.truthLeadEn, 1000) || null,
     viewCount: 0,
+    deletedAt: null,
+    deletedBy: null,
+    previousStatus: null,
     createdAt: now,
     updatedAt: now,
-  });
+  };
+
+  if (hasAdminCredentials()) {
+    await getAdminDb().collection("fact_checks").doc(id).set(record);
+  } else {
+    mutateLocalStore((store) => {
+      store.factChecks.unshift(record);
+    });
+  }
 
   await writeAuditLog({
     userId: auth.user.id,

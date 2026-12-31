@@ -7,8 +7,6 @@
  */
 
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 import { getAdminDb, hasAdminCredentials } from "./firebase-admin";
 import type { AlertLevel, DisorderType } from "./hate-disinfo-detector";
 import { stripHtmlToText } from "./sanitize";
@@ -307,14 +305,15 @@ export async function createAndDispatchAlert(
     await docRef.set(record);
   } else {
     try {
-      const dataDir = path.join(process.cwd(), "data");
-      fs.mkdirSync(dataDir, { recursive: true });
-      const file = path.join(dataDir, "cpanel-alerts.json");
-      const current = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as Array<Record<string, unknown>>) : [];
-      if (input.forceNew || !current.some((x) => x.id === alertId)) {
-        current.unshift(record);
-        fs.writeFileSync(file, JSON.stringify(current.slice(0, 300), null, 2), "utf8");
-      }
+      const { mutateLocalStore } = await import("./local-store");
+      mutateLocalStore((store) => {
+        if (input.forceNew || !store.adminAlerts.some((x) => x.id === alertId)) {
+          store.adminAlerts.unshift(record);
+          if (store.adminAlerts.length > 300) {
+            store.adminAlerts = store.adminAlerts.slice(0, 300);
+          }
+        }
+      });
     } catch (err) {
       errors.push(err instanceof Error ? err.message : "Local alert write failed");
     }

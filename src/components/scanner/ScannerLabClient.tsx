@@ -11,12 +11,12 @@ import { TabUrlForensics } from "./TabUrlForensics";
 import { TabVideoKeyframes } from "./TabVideoKeyframes";
 
 const TABS = [
-  { id: "analyze", icon: ShieldAlert, bn: "A. দ্রুত দাবি ও বিদ্বেষ বিশ্লেষক", en: "A. Quick Claim Analyzer" },
-  { id: "feeds", icon: Radar, bn: "B. লাইভ ফিড ও অ্যালার্ট", en: "B. Live Feeds & Alerts" },
-  { id: "image", icon: ImageIcon, bn: "C. ছবি ও ফটোকার্ড ফরেনসিক", en: "C. Image & Photocard Lab" },
-  { id: "video", icon: Film, bn: "D. ভিডিও কিফ্রেম ও রিভার্স", en: "D. Video Keyframes" },
-  { id: "url", icon: Globe, bn: "E. URL, RDAP ও আর্কাইভ", en: "E. URL, RDAP & Archive" },
-  { id: "ai", icon: Sparkles, bn: "F. Fact-Check API ও AI", en: "F. API & Gemini Assist" },
+  { id: "analyze", icon: ShieldAlert, bn: "A. দাবি বিশ্লেষক", en: "A. Claim Analyzer" },
+  { id: "feeds", icon: Radar, bn: "B. লাইভ ফিড", en: "B. Live Feeds" },
+  { id: "image", icon: ImageIcon, bn: "C. ছবি ও ফটোকার্ড", en: "C. Image Lab" },
+  { id: "video", icon: Film, bn: "D. ভিডিও কিফ্রেম", en: "D. Video Lab" },
+  { id: "url", icon: Globe, bn: "E. URL ও আর্কাইভ", en: "E. URL & RDAP" },
+  { id: "ai", icon: Sparkles, bn: "F. API ও AI", en: "F. API & AI" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];

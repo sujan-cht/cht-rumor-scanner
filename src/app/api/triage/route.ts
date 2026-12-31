@@ -1,6 +1,4 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 import { NextResponse } from "next/server";
 import { createAndDispatchAlert } from "@/lib/admin-alerts";
 import { hashIpForPrivacy, requireEditorialSession } from "@/lib/auth";
@@ -160,14 +158,13 @@ export async function POST(request: Request) {
   if (hasAdminCredentials()) {
     await getAdminDb().collection("triage_submissions").doc(id).set(triageRecord);
   } else {
-    const dataDir = path.join(process.cwd(), "data");
-    fs.mkdirSync(dataDir, { recursive: true });
-    const file = path.join(dataDir, "cpanel-triage.json");
-    const current = fs.existsSync(file)
-      ? (JSON.parse(fs.readFileSync(file, "utf8")) as Array<Record<string, unknown>>)
-      : [];
-    current.unshift(triageRecord);
-    fs.writeFileSync(file, JSON.stringify(current.slice(0, 500), null, 2), "utf8");
+    const { mutateLocalStore } = await import("@/lib/local-store");
+    mutateLocalStore((store) => {
+      store.triageSubmissions.unshift(triageRecord);
+      if (store.triageSubmissions.length > 500) {
+        store.triageSubmissions = store.triageSubmissions.slice(0, 500);
+      }
+    });
   }
 
   if (shouldAutoAlert) {

@@ -1,8 +1,9 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { requireEditorialSession, writeAuditLog } from "@/lib/auth";
-import { getAdminDb } from "@/lib/firebase-admin";
+import { getAdminDb, hasAdminCredentials } from "@/lib/firebase-admin";
 import { listRiskKeywords } from "@/lib/firestore-data";
+import { mutateLocalStore } from "@/lib/local-store";
 import { normalizeText } from "@/lib/text-similarity";
 import { riskKeywordCreateSchema } from "@/lib/validation";
 
@@ -30,7 +31,7 @@ export async function POST(request: Request) {
   }
 
   const id = crypto.randomUUID();
-  await getAdminDb().collection("risk_keywords").doc(id).set({
+  const record = {
     id,
     term: parsed.data.term,
     normalizedTerm: normalizeText(parsed.data.term),
@@ -40,7 +41,15 @@ export async function POST(request: Request) {
     note: parsed.data.note || null,
     isActive: true,
     createdAt: new Date().toISOString(),
-  });
+  };
+
+  if (hasAdminCredentials()) {
+    await getAdminDb().collection("risk_keywords").doc(id).set(record);
+  } else {
+    mutateLocalStore((store) => {
+      store.riskKeywords.push(record);
+    });
+  }
 
   await writeAuditLog({
     userId: auth.user.id,
@@ -62,7 +71,14 @@ export async function DELETE(request: Request) {
   const id = searchParams.get("id");
   if (!id) return NextResponse.json({ error: "Missing id." }, { status: 400 });
 
-  await getAdminDb().collection("risk_keywords").doc(id).delete();
+  if (hasAdminCredentials()) {
+    await getAdminDb().collection("risk_keywords").doc(id).delete();
+  } else {
+    mutateLocalStore((store) => {
+      store.riskKeywords = store.riskKeywords.filter((k) => k.id !== id);
+    });
+  }
+
   await writeAuditLog({
     userId: auth.user.id,
     userEmail: auth.user.email,

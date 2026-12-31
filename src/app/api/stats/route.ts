@@ -10,7 +10,7 @@ import {
 export async function GET() {
   const [published, factFiles, evidence, triage, hits] = await Promise.all([
     listFactChecks({ includeDrafts: false }),
-    listFactFiles(true),
+    listFactFiles(false),
     listEvidenceItems(),
     listTriageSubmissions("new"),
     listFeedHits(500),

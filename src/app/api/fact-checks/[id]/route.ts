@@ -1,12 +1,17 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { requireEditorialSession, verifyEditorialRequest, writeAuditLog } from "@/lib/auth";
-import { getAdminDb } from "@/lib/firebase-admin";
+import { getAdminDb, hasAdminCredentials } from "@/lib/firebase-admin";
 import {
   getFactCheckByIdOrSlug,
   listCorrections,
   listEvidenceItems,
 } from "@/lib/firestore-data";
+import {
+  deleteLocalEntityPermanently,
+  mutateLocalStore,
+  trashLocalEntity,
+} from "@/lib/local-store";
 import { stripHtmlToText } from "@/lib/sanitize";
 import { factCheckCreateSchema } from "@/lib/validation";
 
@@ -15,9 +20,10 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
-  const item = await getFactCheckByIdOrSlug(id);
+  const isAdmin = Boolean(await verifyEditorialRequest(request));
+  const item = await getFactCheckByIdOrSlug(id, { includeTrashed: isAdmin });
   if (!item) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  if (item.status !== "published" && !(await verifyEditorialRequest(request))) {
+  if (item.status !== "published" && !isAdmin) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
@@ -37,7 +43,7 @@ export async function PATCH(
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   const { id } = await context.params;
-  const existing = await getFactCheckByIdOrSlug(id);
+  const existing = await getFactCheckByIdOrSlug(id, { includeTrashed: true });
   if (!existing) return NextResponse.json({ error: "Fact-check not found." }, { status: 404 });
 
   let body: unknown;
@@ -75,26 +81,48 @@ export async function PATCH(
   if (d.competingPerspectivesEn !== undefined) {
     patch.competingPerspectivesEn = stripHtmlToText(d.competingPerspectivesEn, 6000) || null;
   }
+  if (d.truthLeadBn !== undefined) patch.truthLeadBn = stripHtmlToText(d.truthLeadBn, 1200) || null;
+  if (d.truthLeadEn !== undefined) patch.truthLeadEn = stripHtmlToText(d.truthLeadEn, 1200) || null;
+  if (d.disorderType !== undefined) patch.disorderType = d.disorderType || null;
+  if (d.sevenType !== undefined) patch.sevenType = d.sevenType || null;
+  if (d.manipulationTactics !== undefined) {
+    patch.manipulationTacticsJson = JSON.stringify(d.manipulationTactics);
+  }
   if (d.status !== undefined) patch.status = d.status;
   if (d.isFeatured !== undefined) patch.isFeatured = d.isFeatured;
   if (d.isTrending !== undefined) patch.isTrending = d.isTrending;
 
-  const db = getAdminDb();
-  await db.collection("fact_checks").doc(existing.id).set(patch, { merge: true });
+  const correctionRecord =
+    (d.verdict && d.verdict !== existing.verdict) || d.correctionNoteBn || d.correctionNoteEn
+      ? {
+          id: crypto.randomUUID(),
+          factCheckId: existing.id,
+          factFileId: null,
+          correctionType: d.verdict && d.verdict !== existing.verdict ? "verdict_change" : "update",
+          noteBn: stripHtmlToText(d.correctionNoteBn || `রায় পরিবর্তন: ${existing.verdict} → ${d.verdict}`, 1500),
+          noteEn: stripHtmlToText(d.correctionNoteEn || `Verdict updated: ${existing.verdict} → ${d.verdict}`, 1500),
+          previousVerdict: existing.verdict,
+          newVerdict: d.verdict || existing.verdict,
+          editorName: auth.user.name,
+          createdAt: now,
+        }
+      : null;
 
-  if ((d.verdict && d.verdict !== existing.verdict) || d.correctionNoteBn || d.correctionNoteEn) {
-    const corrId = crypto.randomUUID();
-    await db.collection("corrections").doc(corrId).set({
-      id: corrId,
-      factCheckId: existing.id,
-      factFileId: null,
-      correctionType: d.verdict && d.verdict !== existing.verdict ? "verdict_change" : "update",
-      noteBn: stripHtmlToText(d.correctionNoteBn || `রায় পরিবর্তন: ${existing.verdict} → ${d.verdict}`, 1500),
-      noteEn: stripHtmlToText(d.correctionNoteEn || `Verdict updated: ${existing.verdict} → ${d.verdict}`, 1500),
-      previousVerdict: existing.verdict,
-      newVerdict: d.verdict || existing.verdict,
-      editorName: auth.user.name,
-      createdAt: now,
+  if (hasAdminCredentials()) {
+    const db = getAdminDb();
+    await db.collection("fact_checks").doc(existing.id).set(patch, { merge: true });
+    if (correctionRecord) {
+      await db.collection("corrections").doc(correctionRecord.id).set(correctionRecord);
+    }
+  } else {
+    mutateLocalStore((store) => {
+      const idx = store.factChecks.findIndex((r) => r.id === existing.id);
+      if (idx !== -1) {
+        store.factChecks[idx] = { ...store.factChecks[idx], ...patch };
+      }
+      if (correctionRecord) {
+        store.corrections.unshift(correctionRecord);
+      }
     });
   }
 
@@ -104,7 +132,7 @@ export async function PATCH(
     action: "FACT_CHECK_UPDATED",
     entityType: "fact_check",
     entityId: existing.id,
-    details: { previousVerdict: existing.verdict, newVerdict: d.verdict ?? existing.verdict },
+    details: { previousVerdict: existing.verdict, newVerdict: d.verdict ?? existing.verdict, status: d.status ?? existing.status },
   });
 
   return NextResponse.json({ ok: true });
@@ -118,16 +146,60 @@ export async function DELETE(
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   const { id } = await context.params;
-  const existing = await getFactCheckByIdOrSlug(id);
+  const permanent = new URL(request.url).searchParams.get("permanent") === "true";
+  const existing = await getFactCheckByIdOrSlug(id, { includeTrashed: true });
   if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  await getAdminDb().collection("fact_checks").doc(existing.id).delete();
+  if (hasAdminCredentials()) {
+    const ref = getAdminDb().collection("fact_checks").doc(existing.id);
+    if (permanent) {
+      await ref.delete();
+      await writeAuditLog({
+        userId: auth.user.id,
+        userEmail: auth.user.email,
+        action: "FACT_CHECK_PERMANENTLY_DELETED",
+        entityType: "fact_check",
+        entityId: existing.id,
+      });
+      return NextResponse.json({ ok: true, deleted: true });
+    }
+    const previousStatus = existing.status === "trashed" ? existing.previousStatus || "published" : existing.status;
+    const now = new Date().toISOString();
+    await ref.set(
+      { status: "trashed", previousStatus, deletedAt: now, deletedBy: auth.user.email, updatedAt: now },
+      { merge: true }
+    );
+    await writeAuditLog({
+      userId: auth.user.id,
+      userEmail: auth.user.email,
+      action: "FACT_CHECK_MOVED_TO_TRASH",
+      entityType: "fact_check",
+      entityId: existing.id,
+      details: { previousStatus },
+    });
+    return NextResponse.json({ ok: true, status: "trashed", previousStatus });
+  }
+
+  if (permanent) {
+    deleteLocalEntityPermanently("fact_check", existing.id);
+    await writeAuditLog({
+      userId: auth.user.id,
+      userEmail: auth.user.email,
+      action: "FACT_CHECK_PERMANENTLY_DELETED",
+      entityType: "fact_check",
+      entityId: existing.id,
+    });
+    return NextResponse.json({ ok: true, deleted: true });
+  }
+
+  const res = trashLocalEntity("fact_check", existing.id, auth.user.email);
   await writeAuditLog({
     userId: auth.user.id,
     userEmail: auth.user.email,
-    action: "FACT_CHECK_DELETED",
+    action: "FACT_CHECK_MOVED_TO_TRASH",
     entityType: "fact_check",
     entityId: existing.id,
+    details: { previousStatus: res.previousStatus },
   });
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, status: "trashed", previousStatus: res.previousStatus });
 }
