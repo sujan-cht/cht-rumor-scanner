@@ -2,13 +2,18 @@ import Link from "next/link";
 import {
   ArrowRight,
   BarChart3,
+  BookOpenCheck,
   FileStack,
   FlaskConical,
   Info,
   MapPin,
+  Radar,
   SearchCheck,
+  Send,
+  ShieldAlert,
   TrendingUp,
 } from "lucide-react";
+import { QuickCheckBar } from "@/components/QuickCheckBar";
 import { StatsCharts } from "@/components/StatsCharts";
 import { VerdictBadge } from "@/components/VerdictBadge";
 import {
@@ -66,6 +71,15 @@ export default async function HomePage() {
   const trendingItems = factChecks.filter((f) => f.isTrending).slice(0, 5);
   const tickerList = trendingItems.length > 0 ? trendingItems : factChecks.slice(0, 4);
 
+  const quickActions = [
+    { href: "/scanner?tab=analyze", icon: ShieldAlert, bn: "বিদ্বেষ ও গুজব বিশ্লেষক", en: "Claim Analyzer" },
+    { href: "/scanner?tab=feeds", icon: Radar, bn: "লাইভ ফিড মনিটর", en: "Live Feeds" },
+    { href: "/scanner?tab=image", icon: SearchCheck, bn: "ফটোকার্ড ল্যাব", en: "Image Lab" },
+    { href: "/submit", icon: Send, bn: "অ্যাডমিনকে জানান", en: "Report Tip" },
+    { href: "/diy", icon: BookOpenCheck, bn: "হ্যান্ডবুক / DIY", en: "Handbook" },
+    { href: "/fact-files", icon: FileStack, bn: "ফ্যাক্ট ফাইল", en: "Fact Files" },
+  ];
+
   return (
     <div>
       {/* Sticky Breaking / Trending Ticker */}
@@ -92,8 +106,28 @@ export default async function HomePage() {
         </div>
       </div>
 
-      <div className="mx-auto max-w-7xl space-y-12 px-4 py-8 sm:px-6">
-        <div className="surface-subtle flex items-start gap-3 rounded-lg px-4 py-3 text-xs sm:text-sm">
+      <div className="mx-auto max-w-7xl space-y-8 px-3.5 py-5 sm:space-y-10 sm:px-6 sm:py-8">
+        {/* Native App-Like Quick-Check Bar */}
+        <QuickCheckBar />
+
+        {/* Horizontal Snap Quick-Action Pills */}
+        <nav aria-label={locale === "bn" ? "দ্রুত টুলস" : "Quick app actions"} className="scrollbar-none -mx-3.5 flex gap-2 overflow-x-auto px-3.5 pb-1 sm:mx-0 sm:flex-wrap sm:px-0">
+          {quickActions.map((act) => {
+            const Icon = act.icon;
+            return (
+              <Link
+                key={act.href}
+                href={act.href}
+                className="app-card inline-flex min-h-10 shrink-0 items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-bold transition hover:border-[var(--brand-primary)] active:scale-[0.97] sm:text-sm"
+              >
+                <Icon className="brand-text h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="whitespace-nowrap">{locale === "bn" ? act.bn : act.en}</span>
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="surface-subtle flex items-start gap-3 rounded-xl px-4 py-2.5 text-xs sm:text-sm">
           <Info className="brand-text mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <p className="text-muted">{t(UI_STRINGS.home.demoNotice, locale)}</p>
         </div>

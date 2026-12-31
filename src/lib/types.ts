@@ -28,6 +28,12 @@ export interface FactCheckRecord {
   isTrending: boolean;
   isDemoTemplate: boolean;
   viewCount: number;
+  disorderType?: string | null;
+  sevenType?: string | null;
+  manipulationTacticsJson?: string | null;
+  truthLeadBn?: string | null;
+  truthLeadEn?: string | null;
+  verificationChecksJson?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -127,6 +133,12 @@ export interface TriageSubmissionRecord {
   linkedFactCheckId: string | null;
   reviewNote: string | null;
   ipHash: string | null;
+  riskScore?: number;
+  alertLevel?: string;
+  disorderType?: string;
+  matchedTargetsJson?: string;
+  manipulationTacticsJson?: string;
+  autoAlerted?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -157,10 +169,42 @@ export interface FeedHitRecord {
   matchedKeywordsJson: string;
   riskScore: number;
   riskFlagsJson: string;
+  alertLevel?: string;
+  disorderType?: string;
+  matchedTargetsJson?: string;
+  manipulationTacticsJson?: string;
   clusterId: string | null;
   status: string;
   triageId: string | null;
   createdAt: string;
+}
+
+export interface AdminAlertRecord {
+  id: string;
+  contentHash: string;
+  sourceType: string;
+  sourceLabel: string;
+  title: string;
+  excerpt: string;
+  url: string | null;
+  platform: string;
+  districtsJson: string;
+  matchedTargetsJson: string;
+  matchedTermsJson: string;
+  manipulationTacticsJson: string;
+  reasonsBnJson: string;
+  reasonsEnJson: string;
+  riskScore: number;
+  alertLevel: string;
+  disorderType: string;
+  linkedTriageId: string | null;
+  linkedFeedHitId: string | null;
+  deliveredChannelsJson: string;
+  deliveryErrorsJson: string;
+  status: string;
+  reviewNote: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface RiskKeywordRecord {

@@ -5,7 +5,7 @@ rules_version = '2';
 //   fact_checks, fact_files, fact_file_items, evidence_items, corrections, investigations,
 //   feed_sources, feed_hits, risk_keywords.
 // - Private operational collections (contain optional tipster contact/IP hash or audit history):
-//   triage_submissions, audit_logs.
+//   triage_submissions, audit_logs, admin_alerts.
 //
 // Access Matrix:
 // - fact_checks / fact_files -> get, list: published docs publicly readable OR admin; write: server-only (false).
@@ -79,6 +79,11 @@ service cloud.firestore {
     }
 
     match /audit_logs/{docId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /admin_alerts/{docId} {
       allow get, list: if isAdmin();
       allow create, update, delete: if false;
     }

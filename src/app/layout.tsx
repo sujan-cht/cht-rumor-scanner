@@ -1,6 +1,8 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Hind_Siliguri, Inter, Noto_Sans_Bengali } from "next/font/google";
 import { LanguageProvider } from "@/components/LanguageProvider";
+import { MobileBottomNav } from "@/components/MobileBottomNav";
+import { PwaManager } from "@/components/PwaManager";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
 import { getServerLocale } from "@/lib/i18n-server";
@@ -31,6 +33,34 @@ const inter = Inter({
 export const metadata: Metadata = {
   title: `${SITE_NAME_EN} | ${SITE_NAME_BN}`,
   description: SITE_TAGLINE_EN,
+  applicationName: SITE_NAME_EN,
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "CHT Scanner",
+  },
+  formatDetection: {
+    telephone: false,
+  },
+  icons: {
+    icon: [
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [
+      { url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
+    ],
+  },
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#0f4c5c" },
+    { media: "(prefers-color-scheme: dark)", color: "#0c1219" },
+  ],
 };
 
 export default async function RootLayout({
@@ -56,11 +86,15 @@ export default async function RootLayout({
       </head>
       <body className="flex min-h-screen flex-col antialiased">
         <LanguageProvider initialLocale={initialLocale}>
+          <PwaManager />
           <SiteHeader />
-          <main id="main-content" className="flex-1">
+          <main id="main-content" className="flex-1 pb-20 md:pb-0">
             {children}
           </main>
-          <SiteFooter />
+          <div className="pb-20 md:pb-0">
+            <SiteFooter />
+          </div>
+          <MobileBottomNav />
         </LanguageProvider>
       </body>
     </html>

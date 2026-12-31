@@ -20,6 +20,8 @@ const securityHeaders = [
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://*.firebaseapp.com",
       "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
+      "worker-src 'self'",
+      "manifest-src 'self'",
       "connect-src 'self' https://api.gdeltproject.org https://rdap.org https://rdap.verisign.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.googleapis.com https://*.firebaseapp.com",
     ].join("; "),
   },

@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, type KeyboardEvent } from "react";
-import { Film, Globe, ImageIcon, Radar, Sparkles } from "lucide-react";
+import { Film, Globe, ImageIcon, Radar, ShieldAlert, Sparkles } from "lucide-react";
+import { ClaimAnalyzer } from "@/components/ClaimAnalyzer";
 import { useLanguage } from "@/components/LanguageProvider";
 import { TabApiAndAi } from "./TabApiAndAi";
 import { TabFeedScanner } from "./TabFeedScanner";
@@ -10,18 +11,28 @@ import { TabUrlForensics } from "./TabUrlForensics";
 import { TabVideoKeyframes } from "./TabVideoKeyframes";
 
 const TABS = [
-  { id: "feeds", icon: Radar, bn: "A. লাইভ ফিড ও ন্যারেটিভ", en: "A. Live Feeds & Clusters" },
-  { id: "image", icon: ImageIcon, bn: "B. ছবি ও ফটোকার্ড ফরেনসিক", en: "B. Image & Photocard Lab" },
-  { id: "video", icon: Film, bn: "C. ভিডিও কিফ্রেম ও রিভার্স", en: "C. Video Keyframes" },
-  { id: "url", icon: Globe, bn: "D. URL, RDAP ও আর্কাইভ", en: "D. URL, RDAP & Archive" },
-  { id: "ai", icon: Sparkles, bn: "E. Fact-Check API ও AI", en: "E. API & Gemini Assist" },
+  { id: "analyze", icon: ShieldAlert, bn: "A. দ্রুত দাবি ও বিদ্বেষ বিশ্লেষক", en: "A. Quick Claim Analyzer" },
+  { id: "feeds", icon: Radar, bn: "B. লাইভ ফিড ও অ্যালার্ট", en: "B. Live Feeds & Alerts" },
+  { id: "image", icon: ImageIcon, bn: "C. ছবি ও ফটোকার্ড ফরেনসিক", en: "C. Image & Photocard Lab" },
+  { id: "video", icon: Film, bn: "D. ভিডিও কিফ্রেম ও রিভার্স", en: "D. Video Keyframes" },
+  { id: "url", icon: Globe, bn: "E. URL, RDAP ও আর্কাইভ", en: "E. URL, RDAP & Archive" },
+  { id: "ai", icon: Sparkles, bn: "F. Fact-Check API ও AI", en: "F. API & Gemini Assist" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
 
-export function ScannerLabClient() {
+export function ScannerLabClient({
+  initialTab = "analyze",
+  initialQuery = "",
+  initialUrl = "",
+}: {
+  initialTab?: string;
+  initialQuery?: string;
+  initialUrl?: string;
+}) {
   const { locale } = useLanguage();
-  const [active, setActive] = useState<TabId>("feeds");
+  const validTab = TABS.some((t) => t.id === initialTab) ? (initialTab as TabId) : "analyze";
+  const [active, setActive] = useState<TabId>(validTab);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const idx = TABS.findIndex((t) => t.id === active);
@@ -36,12 +47,12 @@ export function ScannerLabClient() {
 
   return (
     <div className="space-y-6">
-      {/* Single-row scrollable accessible tablist per Modern Web Guidance */}
+      {/* Single-row scrollable pill/underline app tablist */}
       <div
         role="tablist"
         aria-label={locale === "bn" ? "স্ক্যানার ল্যাব টুলস" : "Scanner Lab forensic tools"}
         onKeyDown={handleKeyDown}
-        className="flex overflow-x-auto border-b border-[var(--border-subtle)]"
+        className="scrollbar-none flex gap-1 overflow-x-auto border-b border-[var(--border-subtle)]"
       >
         {TABS.map((tab) => {
           const Icon = tab.icon;
@@ -55,7 +66,7 @@ export function ScannerLabClient() {
               aria-selected={isSelected}
               tabIndex={isSelected ? 0 : -1}
               onClick={() => setActive(tab.id)}
-              className={`relative inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-4 py-3 text-xs font-bold transition sm:text-sm ${
+              className={`relative inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap px-3.5 py-2.5 text-xs font-bold transition sm:px-4 sm:text-sm ${
                 isSelected
                   ? "brand-text"
                   : "text-muted hover:text-[var(--ink-primary)]"
@@ -76,6 +87,7 @@ export function ScannerLabClient() {
 
       {/* Tab panels */}
       <div role="tabpanel" aria-labelledby={`tab-${active}`} tabIndex={0}>
+        {active === "analyze" && <ClaimAnalyzer initialText={initialQuery} initialUrl={initialUrl} />}
         {active === "feeds" && <TabFeedScanner />}
         {active === "image" && <TabImageForensics />}
         {active === "video" && <TabVideoKeyframes />}

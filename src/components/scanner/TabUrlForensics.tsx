@@ -44,6 +44,25 @@ interface UrlScanResult {
     statuses?: string[];
     note?: string;
   };
+  urlRisk?: {
+    hostname: string;
+    riskScore: number;
+    flags: Array<{ code: string; severity: string; labelBn: string; labelEn: string }>;
+    impersonationTarget: string | null;
+    suspiciousTld: boolean;
+    isPunycode: boolean;
+    isIpLiteral: boolean;
+  };
+  contentRisk?: {
+    riskScore: number;
+    alertLevel: string;
+    disorderType: string;
+    requiresAutoAlert: boolean;
+    matchedTargets: string[];
+    manipulationTactics: string[];
+    reasonsBn: string[];
+    reasonsEn: string[];
+  };
   archiveLinks: {
     waybackSave: string;
     waybackLookup: string;
@@ -72,12 +91,15 @@ export function TabUrlForensics() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<UrlScanResult | null>(null);
+  const [alertSending, setAlertSending] = useState(false);
+  const [alertReceipt, setAlertReceipt] = useState<string | null>(null);
 
   const handleInspect = async (e: FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError(null);
     setResult(null);
+    setAlertReceipt(null);
     try {
       const res = await fetch("/api/scan/url", {
         method: "POST",
@@ -94,6 +116,33 @@ export function TabUrlForensics() {
       setError(err instanceof Error ? err.message : "Inspection failed.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSendUrlAlert = async () => {
+    if (!result) return;
+    setAlertSending(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/triage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          claimText: `${result.metadata.title || result.finalUrl} — ${result.metadata.description || ""}`.trim().slice(0, 2900),
+          suspectUrl: result.finalUrl,
+          district: "all_cht",
+          platform: "mainstream_media",
+          submitterNote: `URL Forensics Alert • Domain risk: ${result.urlRisk?.riskScore ?? 0}/100, Content risk: ${result.contentRisk?.riskScore ?? 0}/100 (${result.contentRisk?.disorderType ?? "none"})`,
+          sourceType: "analyzer_report",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to alert admin.");
+      setAlertReceipt(data.trackingCode);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Alert failed.");
+    } finally {
+      setAlertSending(false);
     }
   };
 
@@ -150,6 +199,56 @@ export function TabUrlForensics() {
 
       {result && (
         <div className="space-y-5">
+          {/* Domain Impersonation & Content Risk Panel */}
+          {(result.urlRisk || result.contentRisk) && (
+            <section className="app-card rounded-2xl p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display flex items-center gap-2 text-base font-bold">
+                    <ShieldAlert className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                    {locale === "bn" ? "ডোমেইন ও কন্টেন্ট ঝুঁকি মূল্যায়ন" : "Domain & Content Risk Assessment"}
+                  </h3>
+                  <p className="text-muted mt-0.5 text-xs">
+                    {locale === "bn"
+                      ? `ডোমেইন ঝুঁকি: ${result.urlRisk?.riskScore ?? 0}/100 • কন্টেন্ট ঝুঁকি: ${result.contentRisk?.riskScore ?? 0}/100 (${result.contentRisk?.disorderType ?? "none"})`
+                      : `Domain risk: ${result.urlRisk?.riskScore ?? 0}/100 • Content risk: ${result.contentRisk?.riskScore ?? 0}/100 (${result.contentRisk?.disorderType ?? "none"})`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={alertSending}
+                  onClick={handleSendUrlAlert}
+                  className="brand-bg inline-flex min-h-10 items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-60"
+                >
+                  {alertSending
+                    ? locale === "bn" ? "পাঠানো হচ্ছে..." : "Sending..."
+                    : locale === "bn" ? "অ্যাডমিনের কাছে রিপোর্ট করুন" : "Send Alert to Admin"}
+                </button>
+              </div>
+              {alertReceipt && (
+                <p role="status" className="mt-3 rounded-lg bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                  {locale === "bn"
+                    ? `অ্যাডমিন ইনবক্সে পাঠানো হয়েছে (${alertReceipt})।`
+                    : `Sent to Admin Inbox (${alertReceipt}).`}
+                </p>
+              )}
+              {result.urlRisk && result.urlRisk.flags.length > 0 && (
+                <ul className="mt-3 list-disc space-y-1 rounded-xl border border-orange-600/35 bg-orange-500/10 p-3 pl-7 text-xs">
+                  {result.urlRisk.flags.map((f) => (
+                    <li key={f.code}>{locale === "bn" ? f.labelBn : f.labelEn}</li>
+                  ))}
+                </ul>
+              )}
+              {result.contentRisk && (result.contentRisk.reasonsBn.length > 0 || result.contentRisk.reasonsEn.length > 0) && (
+                <ul className="mt-3 list-disc space-y-1 rounded-xl bg-[var(--bg-subtle)] p-3 pl-7 text-xs">
+                  {(locale === "bn" ? result.contentRisk.reasonsBn : result.contentRisk.reasonsEn).map((r, i) => (
+                    <li key={i}>{r}</li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+
           {/* Archive Launchers */}
           <section className="surface-card rounded-xl p-5">
             <h3 className="font-display mb-3 flex items-center gap-2 text-base font-bold">

@@ -14,6 +14,7 @@ async function main() {
   console.log(`Flagged for human review: ${result.hits.filter((h) => h.riskScore >= 20).length}`);
   if (!dryRun) {
     console.log(`New hits saved: ${result.persistedNewCount}`);
+    console.log(`Auto-alerts dispatched to Admin: ${result.autoAlertsCreated}`);
   }
 }
 

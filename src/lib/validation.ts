@@ -30,6 +30,7 @@ export const triageSubmitSchema = z.object({
   platform: z.enum(["facebook", "youtube", "x", "tiktok", "mainstream_media", "messaging", "other"]),
   submitterNote: z.string().trim().max(1500).optional().or(z.literal("")),
   contactOptional: z.string().trim().max(200).optional().or(z.literal("")),
+  sourceType: z.enum(["public_tip", "bookmarklet", "pwa_share", "analyzer_report"]).optional(),
 });
 
 export const triageUpdateSchema = z.object({
@@ -71,6 +72,11 @@ export const factCheckCreateSchema = z.object({
   isDemoTemplate: z.boolean().default(false),
   correctionNoteBn: z.string().trim().max(1000).optional(),
   correctionNoteEn: z.string().trim().max(1000).optional(),
+  disorderType: z.enum(["misinformation", "disinformation", "malinformation", "hate_speech", "propaganda", ""]).optional(),
+  sevenType: z.enum(["satire_parody", "false_connection", "misleading_content", "false_context", "imposter_content", "manipulated_content", "fabricated_content", ""]).optional(),
+  manipulationTactics: z.array(z.string().trim().max(60)).max(12).optional(),
+  truthLeadBn: z.string().trim().max(1000).optional().or(z.literal("")),
+  truthLeadEn: z.string().trim().max(1000).optional().or(z.literal("")),
 });
 
 export const correctionCreateSchema = z.object({
@@ -97,14 +103,37 @@ export const riskKeywordCreateSchema = z.object({
   language: z.enum(["bn", "en", "mixed"]).default("bn"),
   category: z.enum([
     "slur_dehumanizing",
+    "incitement_violence",
     "casualty_claim",
     "fake_quote",
     "recurring_trope",
     "impersonation",
+    "malinformation_doxxing",
+    "urgency_viral_chain",
+    "recycled_media_cue",
     "district_cue",
   ]),
   severity: z.enum(["low", "medium", "high"]).default("medium"),
   note: z.string().trim().max(400).optional().or(z.literal("")),
+});
+
+export const alertIngestItemSchema = z.object({
+  title: z.string().trim().min(4).max(320),
+  text: z.string().trim().max(4000).optional().or(z.literal("")),
+  url: safeHttpUrlSchema.optional().or(z.literal("")),
+  platform: z.string().trim().max(60).optional(),
+  sourceLabel: z.string().trim().max(140).optional(),
+});
+
+export const alertIngestSchema = z.union([
+  alertIngestItemSchema,
+  z.object({ items: z.array(alertIngestItemSchema).min(1).max(30) }),
+]);
+
+export const alertUpdateSchema = z.object({
+  id: z.string().trim().min(1).max(120).optional(),
+  action: z.enum(["mark_read", "mark_reviewing", "dismiss", "promote_triage", "mark_all_read"]).optional(),
+  reviewNote: z.string().trim().max(1000).optional(),
 });
 
 export const urlScanRequestSchema = z.object({

@@ -26,13 +26,16 @@ Inspired by the editorial discipline and transparent verification workflow of [R
 
 | Feature | Requires Extra API Key? | Notes |
 |---|---|---|
-| Editorial Home, Fact-Checks, Living Fact Files (`/fact-files/[slug]`), i-Unit, DIY Guide, Transparency Policies, Archive, Tip-Line (`/submit`) | **No** | Powered by Cloud Firestore + seeded `[DEMO TEMPLATE]` records |
-| **Scanner Lab — Tab A:** Live RSS / Atom & GDELT Doc 2.0 Feed Monitor, Unicode BN/EN narrative clustering & spike detection, Risk-Signal Lexicon | **No** | Queries real Google News RSS, Rumor Scanner, Fact-Watch, Dismislab, GDELT Doc 2.0, and custom URLs |
-| **Scanner Lab — Tab B:** EXIF/XMP/IPTC/C2PA Inspector (`exifr`), Error Level Analysis (ELA), Photocard Wipe Slider, `SHA-256` + `dHash` Archive Hash Matcher, Victim-Safety Blur & Redaction Studio | **No** | 100% client-side in browser — sensitive images are **never** uploaded |
-| **Scanner Lab — Tab C:** Video Keyframe Extractor (`<video>` + `<canvas>`), ZIP export (`jszip`), YouTube thumbnail inspector, `dHash` check, Reverse Search Hub | **No** | 100% client-side |
-| **Scanner Lab — Tab D:** SSRF-safe URL metadata snapshotter, HTML SHA-256, public **RDAP** domain age lookup, Wayback Machine / `archive.today` launchers, official cross-search panel | **No** | Live server-side inspection + public RDAP |
-| **Scanner Lab — Tab E:** Google Fact Check Tools API | Optional (`GOOGLE_FACTCHECK_API_KEY`) | Gracefully shows `.env.local` instructions if absent |
-| **Scanner Lab — Tab E:** Gemini Verification Assistant (`@google/genai` + `gemini-helium` + Google Search grounding) | Optional (`GEMINI_API_KEY`) | Drafts `[Needs Verification]` scaffolds & multilingual queries (BN/EN/Burmese/Thai/Hindi/Assamese). Disables only the draft button if absent. |
+| **Editorial Home, Fact-Checks (Truth Sandwich & Trust Label), Living Fact Files, i-Unit, Archive, Tip-Line (`/submit`)** | **No** | Powered by Cloud Firestore + seeded `[DEMO TEMPLATE]` records |
+| **Interactive Handbook (`/diy`)** | **No** | SIFT + 4-Pillar persistent checklist, First Draft 7-Types & Mis/Dis/Mal matrix, Truth Sandwich builder, Prebunking cards, MRDI/Verification Handbook/Factcheck.bg/IberCHECK/Debunking Handbook library |
+| **PWA App Shell & Share Target** | **No** | Installable app (`manifest.ts`, `public/sw.js`, `/offline`), mobile bottom tab bar, Android/mobile Share → `CHT Scanner` directly into `/submit` |
+| **Scanner Lab — Tab A:** Quick Claim & Hate-Speech Analyzer | **No** | 100% client-side/offline Bangla/English/Banglish analyzer flagging CHT anti-Indigenous hate speech, propaganda, mis-/dis-/malinformation, manipulation tactics, URL lookalikes, and 1-tap Admin Alerts |
+| **Scanner Lab — Tab B:** Live RSS / Atom & GDELT Doc 2.0 Feed Monitor | **No** | Queries real Google News RSS (incl. CHT hate/rumor queries), Rumor Scanner, Fact-Watch, Dismislab, GDELT Doc 2.0; auto-alerts Admin on high/critical hits |
+| **Scanner Lab — Tab C:** EXIF/XMP/IPTC/C2PA Inspector (`exifr`), ELA, Wipe Slider, `SHA-256` + `dHash`, Redaction Studio | **No** | 100% client-side in browser — sensitive images are **never** uploaded |
+| **Scanner Lab — Tab D:** Video Keyframe Extractor, ZIP export, YouTube thumbnails, Reverse Search Hub | **No** | 100% client-side |
+| **Scanner Lab — Tab E:** SSRF-safe URL metadata snapshotter, Lookalike/Impersonation Detector, Content Risk Analyzer, RDAP age, Wayback/`archive.today` | **No** | Live server-side inspection + public RDAP + 1-click Admin Alert |
+| **Scanner Lab — Tab F:** Google Fact Check Tools API & Optional Gemini Assistant | Optional (`GOOGLE_FACTCHECK_API_KEY`, `GEMINI_API_KEY`) | Gracefully degrades if absent |
+| **Automated Admin Alert Inbox (`/admin`) & Inbound Watcher API (`POST /api/alerts/ingest`)** | **No** (Inbox built-in); Optional Telegram / Webhook / Email | Always persists to Firestore `admin_alerts`; optionally pushes instantly via `TELEGRAM_BOT_TOKEN`, `ADMIN_ALERT_WEBHOOK_URL` (Discord/Slack/Generic), or `RESEND_API_KEY` |
 
 ---
 

@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
+import { createAndDispatchAlert } from "@/lib/admin-alerts";
 import { hashIpForPrivacy, requireEditorialSession } from "@/lib/auth";
 import { getAdminDb } from "@/lib/firebase-admin";
 import { listTriageSubmissions } from "@/lib/firestore-data";
+import { analyzeClaimContent } from "@/lib/hate-disinfo-detector";
 import { checkRateLimit, getClientIpFromHeaders } from "@/lib/rate-limit";
 import { stripHtmlToText } from "@/lib/sanitize";
 import { triageSubmitSchema } from "@/lib/validation";
@@ -55,6 +57,7 @@ export async function POST(request: Request) {
       platform: String(form.get("platform") ?? "facebook"),
       submitterNote: String(form.get("submitterNote") ?? ""),
       contactOptional: String(form.get("contactOptional") ?? ""),
+      sourceType: String(form.get("sourceType") ?? "public_tip") || "public_tip",
     };
     const maybePhash = String(form.get("phash") ?? "").trim();
     if (/^[0-9a-fA-F]{16}$/.test(maybePhash)) clientPhash = maybePhash.toLowerCase();
@@ -102,19 +105,36 @@ export async function POST(request: Request) {
     }
   }
 
+  const cleanClaim = stripHtmlToText(parsed.data.claimText, 3000);
+  const cleanNote = stripHtmlToText(parsed.data.submitterNote, 1500) || null;
+  const sourceType = parsed.data.sourceType || "public_tip";
+
+  // Automatically score tip using handbook-grounded hate/disinfo analyzer
+  const analysis = analyzeClaimContent(`${cleanClaim} ${cleanNote || ""}`, {
+    url: parsed.data.suspectUrl || null,
+  });
+
   const trackingCode = `CHT-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
 
+  // Auto-notify admin when tip has any elevated risk signal or comes directly from the analyzer/bookmarklet/share target
+  const shouldAutoAlert =
+    analysis.requiresAutoAlert ||
+    analysis.riskScore >= 30 ||
+    sourceType === "bookmarklet" ||
+    sourceType === "pwa_share" ||
+    sourceType === "analyzer_report";
+
   await getAdminDb().collection("triage_submissions").doc(id).set({
     id,
     trackingCode,
-    sourceType: "public_tip",
-    claimText: stripHtmlToText(parsed.data.claimText, 3000),
+    sourceType,
+    claimText: cleanClaim,
     suspectUrl: parsed.data.suspectUrl || null,
     district: parsed.data.district,
     platform: parsed.data.platform,
-    submitterNote: stripHtmlToText(parsed.data.submitterNote, 1500) || null,
+    submitterNote: cleanNote,
     contactOptional: stripHtmlToText(parsed.data.contactOptional, 200) || null,
     attachmentPath,
     attachmentSha256,
@@ -125,12 +145,59 @@ export async function POST(request: Request) {
     linkedFactCheckId: null,
     reviewNote: null,
     ipHash: hashIpForPrivacy(ip),
+    riskScore: analysis.riskScore,
+    alertLevel: analysis.alertLevel,
+    disorderType: analysis.disorderType,
+    matchedTargetsJson: JSON.stringify(analysis.matchedTargets),
+    manipulationTacticsJson: JSON.stringify(analysis.manipulationTactics),
+    autoAlerted: shouldAutoAlert,
     createdAt: now,
     updatedAt: now,
   });
 
+  if (shouldAutoAlert) {
+    const alertSourceMap = {
+      public_tip: "public_tip",
+      bookmarklet: "bookmarklet",
+      pwa_share: "pwa_share",
+      analyzer_report: "public_tip",
+    } as const;
+    await createAndDispatchAlert({
+      sourceType: alertSourceMap[sourceType],
+      sourceLabel: `Tip-Line (${trackingCode} • ${parsed.data.platform})`,
+      title: cleanClaim.slice(0, 160),
+      excerpt: cleanClaim,
+      url: parsed.data.suspectUrl || null,
+      platform: parsed.data.platform,
+      districts:
+        analysis.matchedDistricts.length > 0
+          ? analysis.matchedDistricts
+          : [parsed.data.district],
+      matchedTargets: analysis.matchedTargets,
+      matchedTerms: analysis.matchedSignals.map((s) => s.term),
+      manipulationTactics: analysis.manipulationTactics,
+      riskScore: Math.max(analysis.riskScore, sourceType === "public_tip" ? 0 : 28),
+      alertLevel:
+        analysis.alertLevel === "none" ? "medium" : analysis.alertLevel,
+      disorderType: analysis.disorderType,
+      reasonsBn: analysis.reasonsBn,
+      reasonsEn: analysis.reasonsEn,
+      linkedTriageId: id,
+    }).catch(() => {});
+  }
+
   return NextResponse.json(
-    { ok: true, id, trackingCode, sha256: attachmentSha256, phash: attachmentPhash },
+    {
+      ok: true,
+      id,
+      trackingCode,
+      sha256: attachmentSha256,
+      phash: attachmentPhash,
+      riskScore: analysis.riskScore,
+      alertLevel: analysis.alertLevel,
+      disorderType: analysis.disorderType,
+      autoAlerted: shouldAutoAlert,
+    },
     { status: 201 }
   );
 }

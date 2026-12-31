@@ -3,21 +3,28 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from "firebase/auth";
 import {
+  BellRing,
   ExternalLink,
   FileCheck2,
   Inbox,
   KeyRound,
   LogOut,
   Plus,
+  Radio,
   Rss,
   ScrollText,
   ShieldAlert,
   Trash2,
   UploadCloud,
 } from "lucide-react";
+import { AdminAlertsPanel } from "./AdminAlertsPanel";
+import { AdminAutomationPanel } from "./AdminAutomationPanel";
 import { useLanguage } from "./LanguageProvider";
 import {
+  DISORDER_TYPES,
   DISTRICTS,
+  FIRST_DRAFT_7_TYPES,
+  MANIPULATION_TACTICS,
   MEDIA_TYPES,
   RISK_CATEGORIES,
   TRIAGE_STATUSES,
@@ -29,6 +36,7 @@ import { auth, googleProvider } from "@/lib/firebase";
 import { formatBilingualDateTime } from "@/lib/i18n";
 import { computeBrowserDHash } from "@/lib/phash";
 import { safeHref } from "@/lib/sanitize";
+import type { AdminAlertRecord } from "@/lib/types";
 
 interface UserInfo {
   id: string;
@@ -49,6 +57,9 @@ interface TriageRow {
   attachmentSha256: string | null;
   status: string;
   reviewNote: string | null;
+  riskScore?: number;
+  alertLevel?: string;
+  disorderType?: string;
   createdAt: string;
 }
 
@@ -78,9 +89,22 @@ interface AuditLogRow {
   createdAt: string;
 }
 
-type AdminTab = "triage" | "composer" | "sources" | "keywords" | "audit";
+interface ChannelStatus {
+  firestore: boolean;
+  telegram: boolean;
+  webhook: boolean;
+  email: boolean;
+  ingestSecretConfigured: boolean;
+  cronSecretConfigured: boolean;
+}
 
-export function AdminDashboardClient() {
+type AdminTab = "alerts" | "triage" | "composer" | "sources" | "keywords" | "automation" | "audit";
+
+export function AdminDashboardClient({
+  initialTab = "alerts",
+}: {
+  initialTab?: string;
+} = {}) {
   const { locale } = useLanguage();
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [fbUser, setFbUser] = useState<User | null>(null);
@@ -113,9 +137,18 @@ export function AdminDashboardClient() {
   const showBrowserFallback = isEmbedded || popupFallback;
 
   // Dashboard state
-  const [tab, setTab] = useState<AdminTab>("triage");
+  const validInitialTab: AdminTab = ["alerts", "triage", "composer", "sources", "keywords", "automation", "audit"].includes(initialTab)
+    ? (initialTab as AdminTab)
+    : "alerts";
+  const [tab, setTab] = useState<AdminTab>(validInitialTab);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [alerts, setAlerts] = useState<AdminAlertRecord[]>([]);
+  const [unreadAlerts, setUnreadAlerts] = useState(0);
+  const [channels, setChannels] = useState<ChannelStatus | null>(null);
+  const [siteUrl, setSiteUrl] = useState("");
+  const [notificationsEnabled, setNotificationsEnabled] = useState(false);
 
   const [triage, setTriage] = useState<TriageRow[]>([]);
   const [sources, setSources] = useState<FeedSourceRow[]>([]);
@@ -128,6 +161,11 @@ export function AdminDashboardClient() {
   const [titleEn, setTitleEn] = useState("");
   const [summaryBn, setSummaryBn] = useState("");
   const [summaryEn, setSummaryEn] = useState("");
+  const [truthLeadBn, setTruthLeadBn] = useState("");
+  const [truthLeadEn, setTruthLeadEn] = useState("");
+  const [disorderType, setDisorderType] = useState("");
+  const [sevenType, setSevenType] = useState("");
+  const [selectedTactics, setSelectedTactics] = useState<string[]>([]);
   const [verdict, setVerdict] = useState("DISPUTED_UNVERIFIED");
   const [district, setDistrict] = useState("rangamati");
   const [mediaType, setMediaType] = useState("photocard");
@@ -147,8 +185,8 @@ export function AdminDashboardClient() {
 
   // New Risk keyword
   const [newKwTerm, setNewKwTerm] = useState("");
-  const [newKwCategory, setNewKwCategory] = useState("casualty_claim");
-  const [newKwSeverity, setNewKwSeverity] = useState("medium");
+  const [newKwCategory, setNewKwCategory] = useState("slur_dehumanizing");
+  const [newKwSeverity, setNewKwSeverity] = useState("high");
 
   const getAuthHeaders = useCallback(
     async (extra?: Record<string, string>): Promise<Record<string, string>> => {
@@ -166,12 +204,18 @@ export function AdminDashboardClient() {
   const loadAllData = useCallback(async (activeUser: User) => {
     const idToken = await activeUser.getIdToken();
     const headers = { Authorization: `Bearer ${idToken}` };
-    const [tr, sr, kw, au] = await Promise.all([
+    const [al, ch, tr, sr, kw, au] = await Promise.all([
+      fetch("/api/admin/alerts", { headers }).then((r) => (r.ok ? r.json() : { items: [], counts: { unread: 0 } })),
+      fetch("/api/admin/alerts/test", { headers }).then((r) => (r.ok ? r.json() : { channels: null, siteUrl: "" })),
       fetch("/api/triage", { headers }).then((r) => (r.ok ? r.json() : { items: [] })),
       fetch("/api/admin/sources", { headers }).then((r) => (r.ok ? r.json() : { items: [] })),
       fetch("/api/admin/keywords", { headers }).then((r) => (r.ok ? r.json() : { items: [] })),
       fetch("/api/admin/audit", { headers }).then((r) => (r.ok ? r.json() : { items: [] })),
     ]);
+    setAlerts(al.items || []);
+    setUnreadAlerts(al.counts?.unread || 0);
+    setChannels(ch.channels || null);
+    setSiteUrl(ch.siteUrl || "");
     setTriage(tr.items || []);
     setSources(sr.items || []);
     setKeywords(kw.items || []);
@@ -222,6 +266,151 @@ export function AdminDashboardClient() {
     return () => unsub();
   }, [loadAllData, locale]);
 
+  // Poll every 60s for new auto-alerts while admin console is open
+  useEffect(() => {
+    if (!user || !fbUser) return;
+    const timer = setInterval(async () => {
+      try {
+        const idToken = await fbUser.getIdToken();
+        const res = await fetch("/api/admin/alerts", {
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const nextUnread = Number(data.counts?.unread || 0);
+        if (
+          notificationsEnabled &&
+          nextUnread > unreadAlerts &&
+          typeof Notification !== "undefined" &&
+          Notification.permission === "granted"
+        ) {
+          new Notification("CHT Rumor Scanner Alert", {
+            body: `${nextUnread} unread alert(s) awaiting human verification.`,
+            icon: "/icons/icon-192.png",
+          });
+        }
+        setAlerts(data.items || []);
+        setUnreadAlerts(nextUnread);
+      } catch {
+        // ignore transient poll failures
+      }
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, [user, fbUser, notificationsEnabled, unreadAlerts]);
+
+  const handleToggleNotifications = async () => {
+    if (typeof Notification === "undefined") {
+      setErrorMsg("Browser notifications are not supported on this device.");
+      return;
+    }
+    if (notificationsEnabled) {
+      setNotificationsEnabled(false);
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    if (perm === "granted") {
+      setNotificationsEnabled(true);
+      setFeedback("Desktop/browser alert pop-ups enabled.");
+    } else {
+      setErrorMsg("Notification permission denied by browser settings.");
+    }
+  };
+
+  const handleAlertAction = async (
+    id: string | undefined,
+    action: "mark_read" | "mark_reviewing" | "dismiss" | "promote_triage" | "mark_all_read"
+  ) => {
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      const headers = await getAuthHeaders({ "Content-Type": "application/json" });
+      const res = await fetch("/api/admin/alerts", {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ id, action }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || "Alert update failed.");
+        return;
+      }
+      setFeedback(
+        action === "promote_triage"
+          ? `Promoted to Triage Queue (${data.trackingCode}).`
+          : action === "mark_all_read"
+          ? `Marked ${data.updated} alerts as read.`
+          : `Alert updated → ${data.status || action}`
+      );
+      if (auth.currentUser) await loadAllData(auth.currentUser);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Alert update failed.");
+    }
+  };
+
+  const handleDeleteAlert = async (id: string) => {
+    try {
+      const headers = await getAuthHeaders();
+      await fetch(`/api/admin/alerts?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers,
+      });
+      if (auth.currentUser) await loadAllData(auth.currentUser);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to delete alert.");
+    }
+  };
+
+  const handleSendTestAlert = async (): Promise<string> => {
+    try {
+      const headers = await getAuthHeaders({ "Content-Type": "application/json" });
+      const res = await fetch("/api/admin/alerts/test", { method: "POST", headers });
+      const data = await res.json();
+      if (!res.ok) return `Error: ${data.error || "Test failed"}`;
+      const d = data.result?.delivered || {};
+      const sent = Object.entries(d)
+        .filter(([, ok]) => Boolean(ok))
+        .map(([k]) => k)
+        .join(", ");
+      if (auth.currentUser) await loadAllData(auth.currentUser);
+      return `Test alert created! Delivered via: ${sent || "firestore"}`;
+    } catch (err) {
+      return `Error: ${err instanceof Error ? err.message : "Test failed"}`;
+    }
+  };
+
+  const handleOpenAlertInComposer = (alert: AdminAlertRecord) => {
+    const cleanSlug =
+      alert.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 48) || `cht-check-${Date.now().toString(36)}`;
+    let districts: string[] = [];
+    let tactics: string[] = [];
+    try {
+      districts = JSON.parse(alert.districtsJson || "[]") as string[];
+      tactics = JSON.parse(alert.manipulationTacticsJson || "[]") as string[];
+    } catch {
+      districts = [];
+    }
+    setSlug(`${cleanSlug}-${Math.random().toString(36).slice(2, 6)}`);
+    setTitleBn(alert.title);
+    setTitleEn(alert.title);
+    setSummaryBn(alert.excerpt.slice(0, 300));
+    setSummaryEn(alert.excerpt.slice(0, 300));
+    setClaimedBn(alert.excerpt);
+    setClaimedEn(alert.excerpt);
+    setDistrict(districts[0] || "all_cht");
+    if (alert.disorderType && alert.disorderType !== "none") {
+      setDisorderType(alert.disorderType);
+    }
+    setSelectedTactics(tactics);
+    setVerdict("DISPUTED_UNVERIFIED");
+    setStatus("draft");
+    setTab("composer");
+    setFeedback("Loaded alert details into Fact-Check Composer (human verification required).");
+  };
+
   const handleGoogleSignIn = async () => {
     const currentUrl = new URL(window.location.href);
     if (currentUrl.hostname === "127.0.0.1") {
@@ -259,6 +448,8 @@ export function AdminDashboardClient() {
     await signOut(auth);
     setUser(null);
     setFbUser(null);
+    setAlerts([]);
+    setUnreadAlerts(0);
     setTriage([]);
     setSources([]);
     setKeywords([]);
@@ -312,6 +503,11 @@ export function AdminDashboardClient() {
           factEvidenceEn: evidenceEn,
           competingPerspectivesBn: competingBn,
           competingPerspectivesEn: competingEn,
+          truthLeadBn,
+          truthLeadEn,
+          disorderType,
+          sevenType,
+          manipulationTactics: selectedTactics,
           status,
           isFeatured: false,
           isTrending: false,
@@ -359,6 +555,11 @@ export function AdminDashboardClient() {
       setEvidenceEn("");
       setCompetingBn("");
       setCompetingEn("");
+      setTruthLeadBn("");
+      setTruthLeadEn("");
+      setDisorderType("");
+      setSevenType("");
+      setSelectedTactics([]);
       setEvFile(null);
       if (auth.currentUser) await loadAllData(auth.currentUser);
     } catch (err) {
@@ -553,13 +754,15 @@ export function AdminDashboardClient() {
       </div>
 
       {/* Tabs */}
-      <div className="flex overflow-x-auto border-b border-[var(--border-subtle)]">
+      <div className="scrollbar-none flex overflow-x-auto border-b border-[var(--border-subtle)]">
         {[
-          { id: "triage" as const, icon: Inbox, label: `Triage Queue (${triage.length})` },
-          { id: "composer" as const, icon: FileCheck2, label: "Fact-Check Composer" },
-          { id: "sources" as const, icon: Rss, label: `RSS Watchlist (${sources.length})` },
-          { id: "keywords" as const, icon: ShieldAlert, label: `Risk Lexicon (${keywords.length})` },
-          { id: "audit" as const, icon: ScrollText, label: `Audit Log (${audits.length})` },
+          { id: "alerts" as const, icon: BellRing, label: `Auto-Alerts (${alerts.length})`, badge: unreadAlerts },
+          { id: "triage" as const, icon: Inbox, label: `Triage Queue (${triage.length})`, badge: 0 },
+          { id: "composer" as const, icon: FileCheck2, label: "Fact-Check Composer", badge: 0 },
+          { id: "sources" as const, icon: Rss, label: `RSS Watchlist (${sources.length})`, badge: 0 },
+          { id: "keywords" as const, icon: ShieldAlert, label: `Risk Lexicon (${keywords.length})`, badge: 0 },
+          { id: "automation" as const, icon: Radio, label: "Automation & Setup", badge: 0 },
+          { id: "audit" as const, icon: ScrollText, label: `Audit Log (${audits.length})`, badge: 0 },
         ].map((tItem) => {
           const Icon = tItem.icon;
           const active = tab === tItem.id;
@@ -568,12 +771,17 @@ export function AdminDashboardClient() {
               key={tItem.id}
               type="button"
               onClick={() => setTab(tItem.id)}
-              className={`relative inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-4 py-3 text-xs font-bold sm:text-sm ${
+              className={`relative inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap px-4 py-3 text-xs font-bold sm:text-sm ${
                 active ? "brand-text" : "text-muted hover:text-[var(--ink-primary)]"
               }`}
             >
               <Icon className="h-4 w-4" aria-hidden="true" />
-              {tItem.label}
+              <span>{tItem.label}</span>
+              {tItem.badge > 0 && (
+                <span className="rounded-full bg-red-700 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  {tItem.badge}
+                </span>
+              )}
               {active && <span className="absolute inset-x-0 bottom-0 border-b-[3px] border-[var(--brand-primary)]" />}
             </button>
           );
@@ -589,6 +797,22 @@ export function AdminDashboardClient() {
         <div role="alert" className="rounded-lg border border-red-700/40 bg-red-500/10 px-4 py-2.5 text-sm text-red-800 dark:text-red-300">
           {errorMsg}
         </div>
+      )}
+
+      {/* Auto-Alerts Inbox */}
+      {tab === "alerts" && (
+        <AdminAlertsPanel
+          alerts={alerts}
+          unreadCount={unreadAlerts}
+          onRefresh={() => {
+            if (auth.currentUser) void loadAllData(auth.currentUser);
+          }}
+          onAction={handleAlertAction}
+          onDelete={handleDeleteAlert}
+          onOpenInComposer={handleOpenAlertInComposer}
+          notificationsEnabled={notificationsEnabled}
+          onToggleNotifications={handleToggleNotifications}
+        />
       )}
 
       {/* Triage Queue */}
@@ -735,6 +959,57 @@ export function AdminDashboardClient() {
               <label className="block text-xs font-bold">Competing Perspectives (English, optional)</label>
               <textarea rows={2} value={competingEn} onChange={(e) => setCompetingEn(e.target.value)} className="mt-1 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-2" />
             </div>
+            <div>
+              <label className="block text-xs font-bold">Truth Sandwich Lead Fact (Bangla, optional)</label>
+              <textarea rows={2} value={truthLeadBn} onChange={(e) => setTruthLeadBn(e.target.value)} placeholder="প্রথমে মূল সত্য সংক্ষেপে লিখুন..." className="mt-1 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-2" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold">Truth Sandwich Lead Fact (English, optional)</label>
+              <textarea rows={2} value={truthLeadEn} onChange={(e) => setTruthLeadEn(e.target.value)} placeholder="Lead with the verified fact first..." className="mt-1 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-2" />
+            </div>
+          </div>
+
+          <div className="grid gap-4 rounded-xl bg-[var(--bg-subtle)] p-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-bold">Information Disorder Type</label>
+              <select value={disorderType} onChange={(e) => setDisorderType(e.target.value)} className="mt-1 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2 text-xs">
+                <option value="">None / Unclassified</option>
+                {DISORDER_TYPES.map((d) => (
+                  <option key={d.key} value={d.key}>{d.labelEn} ({d.labelBn})</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold">First Draft 7-Type Category</label>
+              <select value={sevenType} onChange={(e) => setSevenType(e.target.value)} className="mt-1 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2 text-xs">
+                <option value="">None / Unclassified</option>
+                {FIRST_DRAFT_7_TYPES.map((f) => (
+                  <option key={f.key} value={f.key}>{f.labelEn}</option>
+                ))}
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <span className="block text-xs font-bold">Manipulation Tactics Exposed</span>
+              <div className="mt-1.5 flex flex-wrap gap-2">
+                {MANIPULATION_TACTICS.map((tk) => {
+                  const checked = selectedTactics.includes(tk.key);
+                  return (
+                    <label key={tk.key} className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2.5 py-1 text-[11px] font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setSelectedTactics((prev) =>
+                            checked ? prev.filter((x) => x !== tk.key) : [...prev, tk.key]
+                          )
+                        }
+                      />
+                      <span>{tk.labelEn}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-4 border-t border-[var(--border-subtle)] pt-4">
@@ -817,6 +1092,15 @@ export function AdminDashboardClient() {
             ))}
           </div>
         </div>
+      )}
+
+      {/* Automation & Channel Setup */}
+      {tab === "automation" && (
+        <AdminAutomationPanel
+          channels={channels}
+          siteUrl={siteUrl}
+          onSendTestAlert={handleSendTestAlert}
+        />
       )}
 
       {/* Audit Log */}

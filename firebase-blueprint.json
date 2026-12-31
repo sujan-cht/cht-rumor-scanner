@@ -161,6 +161,22 @@
         "createdAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["id", "userEmail", "action", "entityType", "entityId", "createdAt"]
+    },
+    "AdminAlert": {
+      "title": "Automated Admin Alert",
+      "description": "Auto-flagged hate speech, propaganda, misinformation, disinformation, or malinformation alert awaiting human verification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "sourceType": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 320 },
+        "riskScore": { "type": "number" },
+        "alertLevel": { "type": "string", "maxLength": 20 },
+        "disorderType": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "sourceType", "title", "riskScore", "alertLevel", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -174,6 +190,7 @@
     "/feed_hits/{docId}": { "schema": "FeedHit", "description": "Monitored feed hits" },
     "/risk_keywords/{docId}": { "schema": "RiskKeyword", "description": "Editorial risk signal lexicon" },
     "/triage_submissions/{docId}": { "schema": "TriageSubmission", "description": "Private tip-line submissions" },
-    "/audit_logs/{docId}": { "schema": "AuditLog", "description": "Immutable editorial audit logs" }
+    "/audit_logs/{docId}": { "schema": "AuditLog", "description": "Immutable editorial audit logs" },
+    "/admin_alerts/{docId}": { "schema": "AdminAlert", "description": "Automated early-warning alerts for admin review" }
   }
 }

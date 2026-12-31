@@ -1,13 +1,13 @@
 import crypto from "node:crypto";
 import { XMLParser } from "fast-xml-parser";
+import { createAndDispatchAlert } from "./admin-alerts";
 import { getAdminDb } from "./firebase-admin";
 import { listFeedSources, listRiskKeywords } from "./firestore-data";
+import { analyzeClaimContent, type AlertLevel, type DisorderType } from "./hate-disinfo-detector";
 import { safeFetchText } from "./ssrf";
 import { stripHtmlToText } from "./sanitize";
 import {
   clusterNarratives,
-  detectChtDistricts,
-  normalizeText,
   type NarrativeCluster,
 } from "./text-similarity";
 
@@ -25,7 +25,14 @@ export interface EvaluatedFeedHit extends ParsedFeedItem {
   urlHash: string;
   matchedDistricts: string[];
   matchedKeywords: Array<{ term: string; category: string; severity: string }>;
+  matchedTargets: string[];
+  manipulationTactics: string[];
   riskScore: number;
+  alertLevel: AlertLevel;
+  disorderType: DisorderType;
+  reasonsBn: string[];
+  reasonsEn: string[];
+  requiresAutoAlert: boolean;
   riskFlags: string[];
   clusterId?: string;
 }
@@ -46,6 +53,7 @@ export interface FeedScanResult {
   hits: EvaluatedFeedHit[];
   clusters: NarrativeCluster[];
   persistedNewCount: number;
+  autoAlertsCreated: number;
 }
 
 const xmlParser = new XMLParser({
@@ -290,32 +298,40 @@ export async function runFeedScan(options: {
     seenUrlHash.add(urlHash);
 
     const combinedText = `${item.title} ${item.snippet}`;
-    const normCombined = normalizeText(combinedText);
-    const matchedDistricts = detectChtDistricts(combinedText);
-    const matchedKeywords: EvaluatedFeedHit["matchedKeywords"] = [];
-    const riskFlags: string[] = [];
-    let riskScore = 0;
+    const analysis = analyzeClaimContent(combinedText, {
+      url: item.url,
+      extraKeywords: keywords.map((k) => ({
+        term: k.term,
+        category: k.category,
+        severity: k.severity,
+      })),
+    });
 
-    for (const kw of keywords) {
-      if (kw.normalizedTerm && normCombined.includes(kw.normalizedTerm)) {
-        matchedKeywords.push({ term: kw.term, category: kw.category, severity: kw.severity });
-        const weight = kw.severity === "high" ? 35 : kw.severity === "medium" ? 20 : 8;
-        riskScore += weight;
-        if (kw.category !== "district_cue") {
-          riskFlags.push(`Flagged for Human Review: ${kw.category}`);
-        }
-      }
-    }
-    riskScore = Math.min(100, riskScore);
+    const matchedKeywords = analysis.matchedSignals.map((s) => ({
+      term: s.term,
+      category: s.category,
+      severity: s.weight >= 30 ? "high" : s.weight >= 18 ? "medium" : "low",
+    }));
+
+    const riskFlags = Array.from(
+      new Set(analysis.matchedSignals.map((s) => `Flagged for Human Review: ${s.category}`))
+    );
 
     evaluated.push({
       ...item,
       id: `hit-${urlHash}`,
       urlHash,
-      matchedDistricts,
+      matchedDistricts: analysis.matchedDistricts,
       matchedKeywords,
-      riskScore,
-      riskFlags: Array.from(new Set(riskFlags)),
+      matchedTargets: analysis.matchedTargets,
+      manipulationTactics: analysis.manipulationTactics,
+      riskScore: analysis.riskScore,
+      alertLevel: analysis.alertLevel,
+      disorderType: analysis.disorderType,
+      reasonsBn: analysis.reasonsBn,
+      reasonsEn: analysis.reasonsEn,
+      requiresAutoAlert: analysis.requiresAutoAlert,
+      riskFlags,
     });
   }
 
@@ -341,6 +357,7 @@ export async function runFeedScan(options: {
   );
 
   let persistedNewCount = 0;
+  let autoAlertsCreated = 0;
   if (persist) {
     for (const hit of evaluated) {
       if (hit.feedSourceId === "custom-adhoc") continue;
@@ -357,17 +374,50 @@ export async function runFeedScan(options: {
           snippet: hit.snippet,
           matchedDistrictsJson: JSON.stringify(hit.matchedDistricts),
           matchedKeywordsJson: JSON.stringify(hit.matchedKeywords),
+          matchedTargetsJson: JSON.stringify(hit.matchedTargets),
+          manipulationTacticsJson: JSON.stringify(hit.manipulationTactics),
           riskScore: hit.riskScore,
+          alertLevel: hit.alertLevel,
+          disorderType: hit.disorderType,
           riskFlagsJson: JSON.stringify(hit.riskFlags),
           clusterId: hit.clusterId ?? null,
-          status: hit.riskScore >= 20 ? "flagged" : "new",
+          status: hit.requiresAutoAlert || hit.riskScore >= 20 ? "flagged" : "new",
           triageId: null,
           createdAt: scannedAt,
         });
         persistedNewCount += 1;
+
+        if (hit.requiresAutoAlert || hit.riskScore >= 40) {
+          const alertRes = await createAndDispatchAlert({
+            sourceType: "rss_feed",
+            sourceLabel: hit.sourceName || "Live Feed Monitor",
+            title: hit.title,
+            excerpt: hit.snippet || hit.title,
+            url: hit.url,
+            platform: "mainstream_media",
+            districts: hit.matchedDistricts,
+            matchedTargets: hit.matchedTargets,
+            matchedTerms: hit.matchedKeywords.map((k) => k.term),
+            manipulationTactics: hit.manipulationTactics,
+            riskScore: hit.riskScore,
+            alertLevel: hit.alertLevel === "none" ? "medium" : hit.alertLevel,
+            disorderType: hit.disorderType,
+            reasonsBn: hit.reasonsBn,
+            reasonsEn: hit.reasonsEn,
+            linkedFeedHitId: hit.urlHash,
+          });
+          if (!alertRes.deduplicated) autoAlertsCreated += 1;
+        }
       }
     }
   }
 
-  return { scannedAt, sourceReports, hits: evaluated, clusters, persistedNewCount };
+  return {
+    scannedAt,
+    sourceReports,
+    hits: evaluated,
+    clusters,
+    persistedNewCount,
+    autoAlertsCreated,
+  };
 }

@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Menu, Search, ShieldCheck, X } from "lucide-react";
+import { Search, ShieldCheck } from "lucide-react";
 import { useLanguage } from "./LanguageProvider";
 import { ThemeToggle } from "./ThemeToggle";
 import { SITE_NAME_BN, SITE_NAME_EN, UI_STRINGS, t } from "@/lib/i18n";
@@ -13,7 +13,7 @@ export function SiteHeader() {
   const pathname = usePathname();
   const router = useRouter();
   const [query, setQuery] = useState("");
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
 
   const navItems = [
     { href: "/", label: t(UI_STRINGS.nav.home, locale) },
@@ -34,29 +34,32 @@ export function SiteHeader() {
       return;
     }
     router.push(`/archive?q=${encodeURIComponent(trimmed)}`);
-    setMobileOpen(false);
+    setSearchOpen(false);
   };
 
   return (
-    <header className="sticky top-0 z-40 border-b border-[var(--border-subtle)] bg-[var(--bg-card)]/95 backdrop-blur-sm">
+    <header className="safe-pt sticky top-0 z-40 border-b border-[var(--border-subtle)] bg-[var(--bg-card)]/92 backdrop-blur-lg">
       <a href="#main-content" className="skip-link">
         {t(UI_STRINGS.nav.skipToMain, locale)}
       </a>
 
-      {/* Top Masthead Bar */}
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+      {/* Top App Bar / Masthead */}
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-3.5 py-2.5 sm:px-6 sm:py-3">
         <Link
           href="/"
-          className="flex shrink-0 items-center gap-2.5 text-[var(--ink-primary)] no-underline"
+          className="flex min-w-0 shrink items-center gap-2.5 text-[var(--ink-primary)] no-underline"
         >
-          <span className="flex h-10 w-10 items-center justify-center rounded-md bg-[#0f4c5c] text-white">
-            <ShieldCheck className="h-6 w-6" aria-hidden="true" />
-          </span>
-          <div className="leading-tight">
-            <span className="font-display block text-lg font-bold tracking-tight sm:text-xl">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/icons/icon-192.png"
+            alt=""
+            className="h-9 w-9 shrink-0 rounded-xl shadow-xs sm:h-10 sm:w-10"
+          />
+          <div className="min-w-0 leading-tight">
+            <span className="font-display block truncate text-base font-bold tracking-tight sm:text-xl">
               {locale === "bn" ? SITE_NAME_BN : SITE_NAME_EN}
             </span>
-            <span className="text-muted block text-[11px] font-medium">
+            <span className="text-muted block truncate text-[10px] font-medium sm:text-[11px]">
               {locale === "bn"
                 ? "পার্বত্য চট্টগ্রাম ফ্যাক্ট-চেক ও ডিজিটাল আর্কাইভ"
                 : "Chittagong Hill Tracts Fact-Check Desk"}
@@ -64,7 +67,7 @@ export function SiteHeader() {
           </div>
         </Link>
 
-        {/* Desktop Search */}
+        {/* Desktop Search Pill */}
         <form
           onSubmit={handleSearch}
           role="search"
@@ -76,7 +79,7 @@ export function SiteHeader() {
           </label>
           <div className="relative w-full">
             <Search
-              className="text-muted pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2"
+              className="text-muted pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2"
               aria-hidden="true"
             />
             <input
@@ -85,21 +88,31 @@ export function SiteHeader() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t(UI_STRINGS.nav.searchPlaceholder, locale)}
-              className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] py-1.5 pr-3 pl-9 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-secondary)]"
+              className="w-full rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] py-1.5 pr-4 pl-10 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-secondary)]"
             />
           </div>
         </form>
 
         {/* Controls */}
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            onClick={() => setSearchOpen((v) => !v)}
+            aria-expanded={searchOpen}
+            aria-label={locale === "bn" ? "অনুসন্ধান" : "Toggle search"}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] lg:hidden"
+          >
+            <Search className="h-4 w-4" aria-hidden="true" />
+          </button>
+
           <button
             type="button"
             onClick={toggleLocale}
             aria-label={locale === "bn" ? "Switch language to English" : "বাংলা ভাষায় পরিবর্তন করুন"}
-            className="inline-flex h-9 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2.5 text-xs font-bold text-[var(--ink-primary)] transition hover:border-[var(--brand-primary)]"
+            className="inline-flex h-9 items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2.5 text-xs font-bold text-[var(--ink-primary)] transition hover:border-[var(--brand-primary)]"
           >
             <span className={locale === "bn" ? "brand-text underline underline-offset-4" : "text-muted"}>
-              বাংলা
+              বাং
             </span>
             <span className="text-muted" aria-hidden="true">/</span>
             <span className={locale === "en" ? "brand-text underline underline-offset-4" : "text-muted"}>
@@ -111,31 +124,45 @@ export function SiteHeader() {
 
           <Link
             href="/admin"
-            className="hidden h-9 items-center rounded-md border border-[var(--border-subtle)] px-3 text-xs font-semibold text-[var(--ink-primary)] transition hover:border-[var(--brand-primary)] sm:inline-flex"
+            className="hidden h-9 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] px-3 text-xs font-bold text-[var(--ink-primary)] transition hover:border-[var(--brand-primary)] sm:inline-flex"
           >
-            {t(UI_STRINGS.nav.admin, locale)}
+            <ShieldCheck className="brand-text h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t(UI_STRINGS.nav.admin, locale)}</span>
           </Link>
-
-          <button
-            type="button"
-            onClick={() => setMobileOpen((v) => !v)}
-            aria-expanded={mobileOpen}
-            aria-controls="mobile-nav-drawer"
-            aria-label={locale === "bn" ? "মেনু খুলুন" : "Toggle navigation menu"}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-[var(--border-subtle)] md:hidden"
-          >
-            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-          </button>
         </div>
       </div>
+
+      {/* Expandable Compact Mobile Search Strip */}
+      {searchOpen && (
+        <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-card)] px-3.5 py-2.5 lg:hidden">
+          <form onSubmit={handleSearch} role="search" className="relative">
+            <label htmlFor="mobile-search-input" className="sr-only">
+              {t(UI_STRINGS.nav.searchPlaceholder, locale)}
+            </label>
+            <Search
+              className="text-muted pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2"
+              aria-hidden="true"
+            />
+            <input
+              id="mobile-search-input"
+              type="search"
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t(UI_STRINGS.nav.searchPlaceholder, locale)}
+              className="w-full rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] py-2 pr-4 pl-10 text-sm"
+            />
+          </form>
+        </div>
+      )}
 
       {/* Desktop Primary Nav Bar */}
       <nav
         aria-label="Primary"
-        className="hidden border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 md:block"
+        className="hidden border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/65 md:block"
       >
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 sm:px-6">
-          <ul className="flex items-center gap-1 overflow-x-auto py-1">
+          <ul className="scrollbar-none flex items-center gap-1 overflow-x-auto py-1.5">
             {navItems.map((item) => {
               const active =
                 item.href === "/"
@@ -146,9 +173,9 @@ export function SiteHeader() {
                   <Link
                     href={item.href}
                     aria-current={active ? "page" : undefined}
-                    className={`inline-flex whitespace-nowrap rounded px-3 py-1.5 text-sm font-semibold transition ${
+                    className={`inline-flex whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-semibold transition ${
                       active
-                        ? "bg-[#0f4c5c] text-white"
+                        ? "bg-[#0f4c5c] text-white shadow-xs"
                         : "text-[var(--ink-primary)] hover:bg-[var(--bg-card)]"
                     }`}
                   >
@@ -160,67 +187,16 @@ export function SiteHeader() {
           </ul>
           <Link
             href="/diy"
-            className="text-muted hidden whitespace-nowrap text-xs font-semibold hover:underline lg:inline-block"
+            className={`hidden whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-bold transition lg:inline-block ${
+              pathname.startsWith("/diy")
+                ? "brand-text bg-[#0f4c5c]/10"
+                : "text-muted hover:text-[var(--ink-primary)] hover:underline"
+            }`}
           >
             {t(UI_STRINGS.nav.diy, locale)}
           </Link>
         </div>
       </nav>
-
-      {/* Mobile Navigation Drawer */}
-      {mobileOpen && (
-        <div
-          id="mobile-nav-drawer"
-          className="border-t border-[var(--border-subtle)] bg-[var(--bg-card)] px-4 py-4 md:hidden"
-        >
-          <form onSubmit={handleSearch} role="search" className="mb-3">
-            <label htmlFor="mobile-search-input" className="sr-only">
-              {t(UI_STRINGS.nav.searchPlaceholder, locale)}
-            </label>
-            <input
-              id="mobile-search-input"
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t(UI_STRINGS.nav.searchPlaceholder, locale)}
-              className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-sm"
-            />
-          </form>
-          <nav aria-label="Mobile Primary">
-            <ul className="grid grid-cols-2 gap-1.5">
-              {navItems.map((item) => (
-                <li key={item.href}>
-                  <Link
-                    href={item.href}
-                    onClick={() => setMobileOpen(false)}
-                    className="block rounded-md border border-[var(--border-subtle)] px-3 py-2 text-sm font-semibold hover:bg-[var(--bg-subtle)]"
-                  >
-                    {item.label}
-                  </Link>
-                </li>
-              ))}
-              <li>
-                <Link
-                  href="/diy"
-                  onClick={() => setMobileOpen(false)}
-                  className="block rounded-md border border-[var(--border-subtle)] px-3 py-2 text-sm font-semibold hover:bg-[var(--bg-subtle)]"
-                >
-                  {t(UI_STRINGS.nav.diy, locale)}
-                </Link>
-              </li>
-              <li>
-                <Link
-                  href="/admin"
-                  onClick={() => setMobileOpen(false)}
-                  className="block rounded-md border border-[var(--border-subtle)] px-3 py-2 text-sm font-semibold hover:bg-[var(--bg-subtle)]"
-                >
-                  {t(UI_STRINGS.nav.admin, locale)}
-                </Link>
-              </li>
-            </ul>
-          </nav>
-        </div>
-      )}
     </header>
   );
 }

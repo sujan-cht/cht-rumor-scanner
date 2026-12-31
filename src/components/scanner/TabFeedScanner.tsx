@@ -12,7 +12,7 @@ import {
   Send,
 } from "lucide-react";
 import { useLanguage } from "@/components/LanguageProvider";
-import { getDistrictLabel } from "@/lib/constants";
+import { getAlertLevelMeta, getDisorderMeta, getDistrictLabel } from "@/lib/constants";
 import { auth } from "@/lib/firebase";
 import { formatBilingualDateTime } from "@/lib/i18n";
 import { safeHref } from "@/lib/sanitize";
@@ -37,6 +37,9 @@ interface FeedHit {
   matchedDistricts: string[];
   matchedKeywords: Array<{ term: string; category: string; severity: string }>;
   riskScore: number;
+  alertLevel?: string;
+  disorderType?: string;
+  matchedTargets?: string[];
   riskFlags: string[];
   clusterId?: string;
 }
@@ -137,10 +140,16 @@ export function TabFeedScanner() {
       setHits(data.hits || []);
       setClusters(data.clusters || []);
       if (data.persisted) {
+        const alertNote =
+          data.autoAlertsCreated > 0
+            ? locale === "bn"
+              ? ` (${data.autoAlertsCreated} টি অটো-অ্যালার্ট অ্যাডমিন ইনবক্সে পাঠানো হয়েছে!)`
+              : ` (${data.autoAlertsCreated} auto-alerts dispatched to Admin Inbox!)`
+            : "";
         setActionMsg(
           locale === "bn"
-            ? `${data.persistedNewCount} টি নতুন আইটেম আর্কাইভে সংরক্ষিত হয়েছে।`
-            : `Saved ${data.persistedNewCount} new hits to archive.`
+            ? `${data.persistedNewCount} টি নতুন আইটেম আর্কাইভে সংরক্ষিত হয়েছে${alertNote}`
+            : `Saved ${data.persistedNewCount} new hits to archive${alertNote}`
         );
       }
     } catch (err) {
@@ -400,12 +409,23 @@ export function TabFeedScanner() {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
-                      {hit.riskScore >= 20 && (
-                        <span className="inline-flex items-center gap-1 rounded bg-amber-700 px-2 py-0.5 text-white">
-                          <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-                          Flagged for Human Review ({hit.riskScore})
-                        </span>
-                      )}
+                      {hit.riskScore >= 12 && (() => {
+                        const lm = getAlertLevelMeta(hit.alertLevel || (hit.riskScore >= 72 ? "critical" : hit.riskScore >= 48 ? "high" : hit.riskScore >= 28 ? "medium" : "low"));
+                        return (
+                          <span className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 ${lm.badgeClass}`}>
+                            <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                            {locale === "bn" ? lm.labelBn : lm.labelEn} ({hit.riskScore})
+                          </span>
+                        );
+                      })()}
+                      {hit.disorderType && hit.disorderType !== "none" && (() => {
+                        const dm = getDisorderMeta(hit.disorderType);
+                        return dm ? (
+                          <span className={`rounded border px-2 py-0.5 ${dm.badgeClass}`}>
+                            {locale === "bn" ? dm.labelBn : dm.labelEn}
+                          </span>
+                        ) : null;
+                      })()}
                       {hit.matchedDistricts.map((d) => (
                         <span key={d} className="rounded bg-[#0f4c5c]/15 px-2 py-0.5 text-[#0f4c5c] dark:bg-[#4fb3bf]/20 dark:text-[#4fb3bf]">
                           {getDistrictLabel(d, locale)}

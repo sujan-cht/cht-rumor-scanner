@@ -14,7 +14,14 @@ import {
 import { PrintBriefButton } from "@/components/PrintBriefButton";
 import { VerdictBadge } from "@/components/VerdictBadge";
 import { generateClaimReviewJsonLd } from "@/lib/claim-review";
-import { getDistrictLabel, getMediaTypeLabel, getPlatformLabel } from "@/lib/constants";
+import {
+  FIRST_DRAFT_7_TYPES,
+  getDisorderMeta,
+  getDistrictLabel,
+  getMediaTypeLabel,
+  getPlatformLabel,
+  getTacticMeta,
+} from "@/lib/constants";
 import { getFactCheckByIdOrSlug, listCorrections, listEvidenceItems } from "@/lib/firestore-data";
 import { UI_STRINGS, formatBilingualDate, formatBilingualDateTime, t } from "@/lib/i18n";
 import { getServerLocale } from "@/lib/i18n-server";
@@ -48,13 +55,21 @@ export default async function FactCheckDetailPage({
   let platforms: string[] = [];
   let spreadSocial: SpreaderEntry[] = [];
   let spreadMedia: SpreaderEntry[] = [];
+  let manipulationTactics: string[] = [];
   try {
     platforms = JSON.parse(fc.platformsJson || "[]");
     spreadSocial = JSON.parse(fc.spreadSocialJson || "[]");
     spreadMedia = JSON.parse(fc.spreadMediaJson || "[]");
+    manipulationTactics = JSON.parse(fc.manipulationTacticsJson || "[]");
   } catch {
     platforms = [];
   }
+
+  const disorderMeta = fc.disorderType ? getDisorderMeta(fc.disorderType) : null;
+  const sevenTypeMeta = fc.sevenType
+    ? FIRST_DRAFT_7_TYPES.find((f) => f.key === fc.sevenType) ?? null
+    : null;
+  const truthLead = locale === "bn" ? fc.truthLeadBn : fc.truthLeadEn;
 
   const claimReview = generateClaimReviewJsonLd({
     slug: fc.slug,
@@ -74,7 +89,7 @@ export default async function FactCheckDetailPage({
   const competingText = locale === "bn" ? fc.competingPerspectivesBn : fc.competingPerspectivesEn;
 
   return (
-    <article className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
+    <article className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonForScriptTag(claimReview) }} />
       <nav aria-label="Breadcrumb" className="no-print text-muted mb-5 text-xs">
         <Link href="/" className="hover:underline">{t(UI_STRINGS.nav.home, locale)}</Link>
@@ -87,20 +102,25 @@ export default async function FactCheckDetailPage({
       <header className="space-y-4">
         <div className="flex flex-wrap items-center gap-2">
           <VerdictBadge verdict={fc.verdict} locale={locale} size="lg" />
+          {disorderMeta && (
+            <span className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-xs font-bold ${disorderMeta.badgeClass}`}>
+              {locale === "bn" ? disorderMeta.labelBn : disorderMeta.labelEn}
+            </span>
+          )}
           {fc.isDemoTemplate && (
             <span className="rounded border border-amber-600/40 bg-amber-500/10 px-2.5 py-1 text-xs font-bold text-amber-800 dark:text-amber-300">
               {t(UI_STRINGS.entry.demoTemplateBadge, locale)}
             </span>
           )}
         </div>
-        <h1 className="font-display text-3xl font-bold leading-snug sm:text-4xl">
+        <h1 className="font-display text-2xl font-bold leading-snug sm:text-4xl">
           {locale === "bn" ? fc.titleBn : fc.titleEn}
         </h1>
         <p className="text-muted text-base leading-relaxed sm:text-lg">
           {locale === "bn" ? fc.summaryBn : fc.summaryEn}
         </p>
 
-        <dl className="surface-subtle grid gap-3 rounded-lg p-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
+        <dl className="surface-subtle grid gap-3 rounded-xl p-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <dt className="text-muted flex items-center gap-1 font-semibold"><Calendar className="h-3.5 w-3.5" aria-hidden="true" />{t(UI_STRINGS.entry.firstPublished, locale)}</dt>
             <dd className="mt-0.5 font-medium">{formatBilingualDateTime(fc.firstPublishedAt, locale)}</dd>
@@ -128,7 +148,7 @@ export default async function FactCheckDetailPage({
             ))}
           </div>
           <div className="no-print flex flex-wrap gap-2">
-            <a href={`/api/fact-checks/${fc.slug}/claim-review?lang=${locale}`} download className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-1.5 text-xs font-semibold hover:border-[var(--brand-primary)]">
+            <a href={`/api/fact-checks/${fc.slug}/claim-review?lang=${locale}`} download className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-1.5 text-xs font-semibold hover:border-[var(--brand-primary)]">
               <Download className="h-3.5 w-3.5" aria-hidden="true" />{t(UI_STRINGS.entry.downloadJsonLd, locale)}
             </a>
             <PrintBriefButton />
@@ -137,7 +157,7 @@ export default async function FactCheckDetailPage({
       </header>
 
       {fc.coverImageUrl && (
-        <figure className="mt-6 overflow-hidden rounded-xl border border-[var(--border-subtle)]">
+        <figure className="mt-6 overflow-hidden rounded-2xl border border-[var(--border-subtle)]">
           <img src={fc.coverImageUrl} alt={locale === "bn" ? fc.titleBn : fc.titleEn} className="aspect-video w-full object-cover" />
           <figcaption className="text-muted bg-[var(--bg-subtle)] px-4 py-2 text-xs">
             {fc.authorName} • {fc.isDemoTemplate ? "[DEMO TEMPLATE VISUAL]" : "Verified Editorial Media"}
@@ -146,14 +166,41 @@ export default async function FactCheckDetailPage({
       )}
 
       <div className="mt-8 space-y-6">
-        <section className="surface-card rounded-xl p-6">
+        {/* Truth Sandwich Top Layer (Lead with Fact First — Debunking Handbook 2020) */}
+        {truthLead && (
+          <section className="app-card rounded-2xl border-emerald-700/35 bg-emerald-500/5 p-5 sm:p-6">
+            <h2 className="font-display mb-2 text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-400">
+              {locale === "bn" ? "সত্য স্যান্ডউইচ — প্রথম তথ্য (Fact First)" : "Truth Sandwich — Lead Fact First"}
+            </h2>
+            <p className="text-base font-semibold leading-relaxed">{truthLead}</p>
+          </section>
+        )}
+
+        <section className="surface-card rounded-2xl p-6">
           <h2 className="font-display mb-3 flex items-center gap-2 text-xl font-bold text-red-700 dark:text-red-400">
             <ShieldAlert className="h-5 w-5" aria-hidden="true" />{t(UI_STRINGS.entry.whatIsClaimed, locale)}
           </h2>
           <p className="whitespace-pre-line text-base leading-relaxed">{locale === "bn" ? fc.claimedTextBn : fc.claimedTextEn}</p>
+          {(sevenTypeMeta || manipulationTactics.length > 0) && (
+            <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-3 text-xs">
+              {sevenTypeMeta && (
+                <span className="surface-subtle rounded-md px-2.5 py-1 font-bold">
+                  {locale === "bn" ? sevenTypeMeta.labelBn : sevenTypeMeta.labelEn}
+                </span>
+              )}
+              {manipulationTactics.map((tk) => {
+                const tm = getTacticMeta(tk);
+                return tm ? (
+                  <span key={tk} className="rounded-md bg-amber-600/15 px-2.5 py-1 font-semibold text-amber-900 dark:text-amber-200">
+                    {locale === "bn" ? tm.labelBn : tm.labelEn}
+                  </span>
+                ) : null;
+              })}
+            </div>
+          )}
         </section>
 
-        <section className="surface-card rounded-xl p-6">
+        <section className="surface-card rounded-2xl p-6">
           <h2 className="font-display mb-4 flex items-center gap-2 text-xl font-bold">
             <Share2 className="brand-text h-5 w-5" aria-hidden="true" />{t(UI_STRINGS.entry.whoIsSpreading, locale)}
           </h2>

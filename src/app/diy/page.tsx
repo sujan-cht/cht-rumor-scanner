@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, Eye, Film, Globe, ImageOff, Shield } from "lucide-react";
+import { HandbookClient } from "@/components/HandbookClient";
 import { getServerLocale } from "@/lib/i18n-server";
 
 export default async function DiyFactCheckPage() {
@@ -112,9 +113,9 @@ export default async function DiyFactCheckPage() {
           const Icon = guide.icon;
           const steps = locale === "bn" ? guide.stepsBn : guide.stepsEn;
           return (
-            <section key={i} className="surface-card rounded-xl p-6">
+            <section key={i} className="app-card rounded-2xl p-5 sm:p-6">
               <h2 className="font-display flex items-center gap-2.5 text-xl font-bold">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0f4c5c]/10 text-[#0f4c5c] dark:bg-[#4fb3bf]/20 dark:text-[#4fb3bf]">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0f4c5c]/10 text-[#0f4c5c] dark:bg-[#4fb3bf]/20 dark:text-[#4fb3bf]">
                   <Icon className="h-5 w-5" aria-hidden="true" />
                 </span>
                 <span>{locale === "bn" ? guide.titleBn : guide.titleEn}</span>
@@ -130,6 +131,10 @@ export default async function DiyFactCheckPage() {
             </section>
           );
         })}
+      </div>
+
+      <div className="mt-10 border-t border-[var(--border-subtle)] pt-8">
+        <HandbookClient />
       </div>
     </div>
   );

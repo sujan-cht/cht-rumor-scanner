@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
+import { analyzeClaimContent, analyzeUrlRisk } from "@/lib/hate-disinfo-detector";
 import { checkRateLimit, getClientIpFromHeaders } from "@/lib/rate-limit";
 import { stripHtmlToText } from "@/lib/sanitize";
 import { safeFetchText, validatePublicUrl } from "@/lib/ssrf";
@@ -162,6 +163,14 @@ export async function POST(request: Request) {
     const jsonLd = extractJsonLdBlocks(html);
     const htmlSha256 = crypto.createHash("sha256").update(html).digest("hex");
 
+    const description = meta["description"] || meta["og:description"] || "";
+    const ogTitle = meta["og:title"] || "";
+    const urlRisk = analyzeUrlRisk(fetchRes.finalUrl);
+    const contentRisk = analyzeClaimContent(
+      `${title} ${ogTitle} ${description} ${meta["author"] || ""}`,
+      { url: fetchRes.finalUrl }
+    );
+
     return NextResponse.json({
       requestedUrl: targetUrl,
       finalUrl: fetchRes.finalUrl,
@@ -174,8 +183,8 @@ export async function POST(request: Request) {
       metadata: {
         title,
         canonical,
-        description: meta["description"] || meta["og:description"] || "",
-        ogTitle: meta["og:title"] || "",
+        description,
+        ogTitle,
         ogSiteName: meta["og:site_name"] || "",
         ogImage: meta["og:image"] || "",
         ogType: meta["og:type"] || "",
@@ -193,6 +202,17 @@ export async function POST(request: Request) {
       },
       jsonLd,
       rdap,
+      urlRisk,
+      contentRisk: {
+        riskScore: contentRisk.riskScore,
+        alertLevel: contentRisk.alertLevel,
+        disorderType: contentRisk.disorderType,
+        requiresAutoAlert: contentRisk.requiresAutoAlert,
+        matchedTargets: contentRisk.matchedTargets,
+        manipulationTactics: contentRisk.manipulationTactics,
+        reasonsBn: contentRisk.reasonsBn,
+        reasonsEn: contentRisk.reasonsEn,
+      },
       archiveLinks: {
         waybackSave: `https://web.archive.org/save/${fetchRes.finalUrl}`,
         waybackLookup: `https://web.archive.org/web/*/${fetchRes.finalUrl}`,

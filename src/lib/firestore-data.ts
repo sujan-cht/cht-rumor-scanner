@@ -1,5 +1,6 @@
 import { getAdminDb } from "./firebase-admin";
 import type {
+  AdminAlertRecord,
   AuditLogRecord,
   CorrectionRecord,
   EvidenceItemRecord,
@@ -177,6 +178,27 @@ export async function listTriageSubmissions(statusFilter?: string): Promise<Tria
     rows = rows.filter((r) => r.status === statusFilter);
   }
   return rows.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+}
+
+export async function listAdminAlerts(filters?: {
+  status?: string;
+  severity?: string;
+  limit?: number;
+}): Promise<AdminAlertRecord[]> {
+  let rows = await listCollection<AdminAlertRecord>("admin_alerts");
+  if (filters?.status && filters.status !== "all") {
+    rows = rows.filter((r) => r.status === filters.status);
+  }
+  if (filters?.severity && filters.severity !== "all") {
+    rows = rows.filter((r) => r.alertLevel === filters.severity);
+  }
+  return rows
+    .sort(
+      (a, b) =>
+        (b.createdAt || "").localeCompare(a.createdAt || "") ||
+        (b.riskScore ?? 0) - (a.riskScore ?? 0)
+    )
+    .slice(0, filters?.limit ?? 120);
 }
 
 export async function listAuditLogs(limit = 150): Promise<AuditLogRecord[]> {
