@@ -1,25 +1,21 @@
 import type { Metadata, Viewport } from "next";
-import { Hind_Siliguri, Inter, Noto_Sans_Bengali } from "next/font/google";
+import { Anek_Bangla, Inter } from "next/font/google";
+import { EditorialProvider } from "@/components/EditorialProvider";
 import { LanguageProvider } from "@/components/LanguageProvider";
 import { MobileBottomNav } from "@/components/MobileBottomNav";
 import { PwaManager } from "@/components/PwaManager";
+import { SavedDrawer } from "@/components/SavedDrawer";
+import { ShareCardModal } from "@/components/ShareCardModal";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
-import { getServerLocale } from "@/lib/i18n-server";
 import { SITE_NAME_BN, SITE_NAME_EN, SITE_TAGLINE_EN } from "@/lib/i18n";
+import { getServerLocale } from "@/lib/i18n-server";
 import "./globals.css";
 
-const notoSansBengali = Noto_Sans_Bengali({
+const anekBangla = Anek_Bangla({
   subsets: ["bengali", "latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-noto-bengali",
-  display: "swap",
-});
-
-const hindSiliguri = Hind_Siliguri({
-  subsets: ["bengali", "latin"],
-  weight: ["500", "600", "700"],
-  variable: "--font-hind-siliguri",
+  weight: ["400", "500", "600", "700", "800"],
+  variable: "--font-anek-bangla",
   display: "swap",
 });
 
@@ -37,7 +33,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "CHT Scanner",
+    title: "CHT Fact Checker",
   },
   formatDetection: {
     telephone: false,
@@ -58,8 +54,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#0f4c5c" },
-    { media: "(prefers-color-scheme: dark)", color: "#0c1219" },
+    { media: "(prefers-color-scheme: light)", color: "#0F4C5C" },
+    { media: "(prefers-color-scheme: dark)", color: "#0B1120" },
   ],
 };
 
@@ -74,7 +70,7 @@ export default async function RootLayout({
     <html
       lang={initialLocale}
       suppressHydrationWarning
-      className={`${notoSansBengali.variable} ${hindSiliguri.variable} ${inter.variable}`}
+      className={`${anekBangla.variable} ${inter.variable}`}
     >
       <head>
         <meta name="color-scheme" content="light dark" />
@@ -86,15 +82,19 @@ export default async function RootLayout({
       </head>
       <body className="flex min-h-screen flex-col antialiased">
         <LanguageProvider initialLocale={initialLocale}>
-          <PwaManager />
-          <SiteHeader />
-          <main id="main-content" className="flex-1 pb-20 md:pb-0">
-            {children}
-          </main>
-          <div className="pb-20 md:pb-0">
-            <SiteFooter />
-          </div>
-          <MobileBottomNav />
+          <EditorialProvider>
+            <PwaManager />
+            <SiteHeader />
+            <main id="main-content" className="flex-1 pb-24 md:pb-0">
+              {children}
+            </main>
+            <div className="pb-20 md:pb-0">
+              <SiteFooter />
+            </div>
+            <MobileBottomNav />
+            <SavedDrawer />
+            <ShareCardModal />
+          </EditorialProvider>
         </LanguageProvider>
       </body>
     </html>

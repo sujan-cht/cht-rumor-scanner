@@ -1,11 +1,11 @@
 import type { Locale } from "./constants";
 
-export const SITE_NAME_BN = "সিএইচটি রিউমার স্ক্যানার";
-export const SITE_NAME_EN = "CHT Rumor Scanner";
+export const SITE_NAME_BN = "সিএইচটি ফ্যাক্ট চেকার";
+export const SITE_NAME_EN = "CHT Fact Checker";
 export const SITE_TAGLINE_BN =
-  "পার্বত্য চট্টগ্রাম ও আদিবাসী জনগোষ্ঠী-কেন্দ্রিক দ্বিভাষিক ফ্যাক্ট-চেকিং, গুজব পর্যবেক্ষণ ও ডিজিটাল আর্কাইভ";
+  "পার্বত্য চট্টগ্রামের আদিবাসী, জুম্ম ও পাহাড়ি জনগোষ্ঠী-কেন্দ্রিক অপতথ্য যাচাই ও সম্পাদকীয় ফ্যাক্ট-চেকিং হাব";
 export const SITE_TAGLINE_EN =
-  "Bilingual fact-checking, live rumor monitoring, forensic verification & digital archiving for the Chittagong Hill Tracts";
+  "Editorial fact-checking hub and multi-source rumor aggregator countering misinformation targeting the Chittagong Hill Tracts";
 
 export const UI_STRINGS = {
   nav: {

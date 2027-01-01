@@ -1,5 +1,5 @@
-/* CHT Rumor Scanner Service Worker — safe offline shell & caching */
-const CACHE_NAME = "cht-scanner-shell-v1";
+/* CHT Fact Checker Service Worker — safe offline shell & caching */
+const CACHE_NAME = "cht-fact-checker-shell-v2";
 const STATIC_ASSETS = [
   "/offline",
   "/icons/icon-192.png",
@@ -7,6 +7,8 @@ const STATIC_ASSETS = [
   "/icons/apple-touch-icon.png",
   "/images/cht-hills-editorial.jpg",
   "/images/factfile-dossier.jpg",
+  "/images/forensic-ela.jpg",
+  "/images/video-archive.jpg",
 ];
 
 self.addEventListener("install", (event) => {

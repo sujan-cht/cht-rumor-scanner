@@ -1,40 +1,5 @@
-import {
-  AlertTriangle,
-  BadgeCheck,
-  Clock,
-  Cpu,
-  HelpCircle,
-  ImageOff,
-  Scale,
-  SmilePlus,
-  XCircle,
-} from "lucide-react";
-import { getVerdictMeta, type Locale } from "@/lib/constants";
-
-function VerdictIcon({ verdict, className }: { verdict: string; className: string }) {
-  switch (verdict) {
-    case "FALSE":
-      return <XCircle className={className} aria-hidden="true" />;
-    case "MISLEADING":
-      return <AlertTriangle className={className} aria-hidden="true" />;
-    case "ALTERED_AI":
-      return <Cpu className={className} aria-hidden="true" />;
-    case "OUT_OF_CONTEXT":
-      return <Clock className={className} aria-hidden="true" />;
-    case "FAKE_PHOTOCARD":
-      return <ImageOff className={className} aria-hidden="true" />;
-    case "SATIRE_AS_FACT":
-      return <SmilePlus className={className} aria-hidden="true" />;
-    case "DISPUTED_UNVERIFIED":
-      return <Scale className={className} aria-hidden="true" />;
-    case "NEEDS_CONTEXT":
-      return <HelpCircle className={className} aria-hidden="true" />;
-    case "TRUE":
-      return <BadgeCheck className={className} aria-hidden="true" />;
-    default:
-      return <Scale className={className} aria-hidden="true" />;
-  }
-}
+import type { Locale } from "@/lib/constants";
+import { VERDICT_STYLE_MAP, normalizeVerdictGroup } from "@/lib/editorial-data";
 
 export function VerdictBadge({
   verdict,
@@ -44,32 +9,34 @@ export function VerdictBadge({
 }: {
   verdict: string;
   locale: Locale;
-  size?: "xs" | "sm" | "lg";
+  size?: "xs" | "sm" | "md";
   short?: boolean;
 }) {
-  const meta = getVerdictMeta(verdict);
-  const label = short
-    ? locale === "bn"
-      ? meta.shortBn
-      : meta.shortEn
-    : locale === "bn"
-    ? meta.labelBn
-    : meta.labelEn;
+  const group = normalizeVerdictGroup(verdict);
+  const style = VERDICT_STYLE_MAP[group];
+  const label =
+    locale === "bn"
+      ? style.labelBn
+      : short
+      ? style.shortEn
+      : style.labelEn.toUpperCase();
 
-  const sizeClass =
-    size === "lg"
-      ? "px-3.5 py-1.5 text-sm font-bold gap-2"
-      : size === "xs"
-      ? "px-2 py-0.5 text-[11px] font-bold gap-1"
-      : "px-2.5 py-1 text-xs font-bold gap-1.5";
-
-  const iconClass = size === "lg" ? "h-4 w-4 shrink-0" : "h-3.5 w-3.5 shrink-0";
+  const sizing =
+    size === "xs"
+      ? "px-2 py-0.5 text-[10.5px] leading-tight"
+      : size === "md"
+      ? "px-3 py-1 text-xs leading-tight"
+      : "px-2.5 py-0.5 text-[11px] leading-tight";
 
   return (
     <span
-      className={`inline-flex items-center rounded border tracking-wide uppercase ${meta.badgeClass} ${sizeClass}`}
+      className={`inline-flex items-center gap-1.5 rounded-full border font-bold tracking-wide uppercase whitespace-nowrap ${sizing} ${style.pillClass}`}
     >
-      <VerdictIcon verdict={meta.key} className={iconClass} />
+      <span
+        className="h-1.5 w-1.5 shrink-0 rounded-full"
+        style={{ backgroundColor: style.hexText }}
+        aria-hidden="true"
+      />
       <span>{label}</span>
     </span>
   );

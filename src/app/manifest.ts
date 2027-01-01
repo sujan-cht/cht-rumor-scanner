@@ -2,18 +2,16 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "সিএইচটি রিউমার স্ক্যানার | CHT Rumor Scanner",
-    short_name: "CHT Scanner",
+    name: "CHT Fact Checker — সিএইচটি ফ্যাক্ট চেকার",
+    short_name: "CHT Fact Checker",
     description:
-      "পার্বত্য চট্টগ্রাম ও আদিবাসী জনগোষ্ঠী-কেন্দ্রিক দ্বিভাষিক ফ্যাক্ট-চেকিং, গুজব ও বিদ্বেষ পর্যবেক্ষণ, ফরেনসিক ল্যাব ও ডিজিটাল আর্কাইভ অ্যাপ।",
-    start_url: "/?source=pwa",
-    scope: "/",
+      "পার্বত্য চট্টগ্রামের আদিবাসী, জুম্ম ও পাহাড়ি জনগোষ্ঠী-কেন্দ্রিক অপতথ্য যাচাই ও সম্পাদকীয় ফ্যাক্ট-চেকিং হাব।",
+    start_url: "/",
     display: "standalone",
-    orientation: "portrait-primary",
-    background_color: "#f8f7f4",
-    theme_color: "#0f4c5c",
+    orientation: "portrait",
+    background_color: "#F7F7F5",
+    theme_color: "#0F4C5C",
     lang: "bn",
-    dir: "ltr",
     categories: ["news", "education", "utilities"],
     icons: [
       {
@@ -37,27 +35,21 @@ export default function manifest(): MetadataRoute.Manifest {
     ],
     shortcuts: [
       {
-        name: "দ্রুত দাবি বিশ্লেষণ / Quick Analyze",
-        short_name: "বিশ্লেষণ",
-        url: "/scanner?tab=analyze",
+        name: "ট্রেন্ডিং অ্যালার্ট",
+        short_name: "ট্রেন্ডিং",
+        url: "/trending",
         icons: [{ src: "/icons/icon-192.png", sizes: "192x192" }],
       },
       {
-        name: "তথ্য / গুজব রিপোর্ট করুন",
+        name: "গুজব রিপোর্ট করুন",
         short_name: "রিপোর্ট",
         url: "/submit",
         icons: [{ src: "/icons/icon-192.png", sizes: "192x192" }],
       },
       {
-        name: "ফ্যাক্ট-চেকিং হ্যান্ডবুক / DIY",
-        short_name: "হ্যান্ডবুক",
-        url: "/diy",
-        icons: [{ src: "/icons/icon-192.png", sizes: "192x192" }],
-      },
-      {
-        name: "লাইভ ফিড মনিটর",
-        short_name: "মনিটর",
-        url: "/scanner?tab=feeds",
+        name: "সোর্স ও গাইড",
+        short_name: "সোর্স",
+        url: "/sources",
         icons: [{ src: "/icons/icon-192.png", sizes: "192x192" }],
       },
     ],
@@ -65,9 +57,9 @@ export default function manifest(): MetadataRoute.Manifest {
       action: "/submit",
       method: "GET",
       params: {
-        title: "shared_title",
-        text: "shared_text",
-        url: "shared_url",
+        title: "title",
+        text: "text",
+        url: "url",
       },
     },
   };
